@@ -3,9 +3,14 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 )
+
+// defaultDataDir is the base directory for the SQLite database, logs and
+// predefined-job scripts. Override with HERMES_DATA_DIR.
+const defaultDataDir = "/data"
 
 type Config struct {
 	Server   ServerConfig
@@ -13,6 +18,7 @@ type Config struct {
 	Session  SessionConfig
 	Database DatabaseConfig
 	Logs     LogsConfig
+	Scripts  ScriptsConfig
 	Notify   NotifyConfig
 	Fleet    FleetConfig
 }
@@ -57,18 +63,33 @@ type LogsConfig struct {
 	Directory string
 }
 
+type ScriptsConfig struct {
+	Directory string
+}
+
 func DefaultConfig() *Config {
+	return newConfig(defaultDataDir)
+}
+
+func newConfig(dataDir string) *Config {
 	return &Config{
 		Server:   ServerConfig{Port: 4376},
 		Auth:     AuthConfig{Username: "admin", Password: "admin"},
 		Session:  SessionConfig{TTL: 24 * time.Hour, RememberTTL: 720 * time.Hour},
-		Database: DatabaseConfig{Path: "/data/jobs.db"},
-		Logs:     LogsConfig{Directory: "/data/logs"},
+		Database: DatabaseConfig{Path: filepath.Join(dataDir, "jobs.db")},
+		Logs:     LogsConfig{Directory: filepath.Join(dataDir, "logs")},
+		Scripts:  ScriptsConfig{Directory: filepath.Join(dataDir, "scripts")},
 	}
 }
 
 func Load() (*Config, error) {
 	cfg := DefaultConfig()
+
+	if envDataDir := os.Getenv("HERMES_DATA_DIR"); envDataDir != "" {
+		cfg.Database.Path = filepath.Join(envDataDir, "jobs.db")
+		cfg.Logs.Directory = filepath.Join(envDataDir, "logs")
+		cfg.Scripts.Directory = filepath.Join(envDataDir, "scripts")
+	}
 
 	if envPort := os.Getenv("HERMES_PORT"); envPort != "" {
 		if port, err := strconv.Atoi(envPort); err == nil {

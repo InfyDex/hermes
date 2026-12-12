@@ -85,7 +85,7 @@ func main() {
 	root := mux.NewRouter()
 
 	apiHandler := api.New(db, sched, exec, fleetMgr)
-	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy)
+	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy, cfg.Scripts.Directory)
 
 	webHandler.RegisterPublicRoutes(root)
 

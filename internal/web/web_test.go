@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,8 @@ func newTestWeb(t *testing.T) (*mux.Router, *auth.SessionStore, *testutil.WebDep
 	store := testutil.TestSessionStore(t)
 	limiter := auth.NewLoginRateLimiter()
 	fleetMgr := testutil.TestFleetManager(t, db, notif)
-	w := web.New(db, sched, exec, fleetMgr, store, limiter, testutil.TestAuthConfig(), testutil.TestServerConfig(), false)
+	scriptsDir := filepath.Join(t.TempDir(), "scripts")
+	w := web.New(db, sched, exec, fleetMgr, store, limiter, testutil.TestAuthConfig(), testutil.TestServerConfig(), false, scriptsDir)
 
 	root := mux.NewRouter()
 	w.RegisterPublicRoutes(root)

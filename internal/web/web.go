@@ -42,9 +42,10 @@ type Web struct {
 	authCfg    *config.AuthConfig
 	serverCfg  config.ServerConfig
 	trustProxy bool
+	scriptsDir string
 }
 
-func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, fleetMgr *fleet.Manager, session *auth.SessionStore, limiter *auth.LoginRateLimiter, authCfg *config.AuthConfig, serverCfg config.ServerConfig, trustProxy bool) *Web {
+func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, fleetMgr *fleet.Manager, session *auth.SessionStore, limiter *auth.LoginRateLimiter, authCfg *config.AuthConfig, serverCfg config.ServerConfig, trustProxy bool, scriptsDir string) *Web {
 	w := &Web{
 		db:         db,
 		scheduler:  sched,
@@ -56,6 +57,7 @@ func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, f
 		authCfg:    authCfg,
 		serverCfg:  serverCfg,
 		trustProxy: trustProxy,
+		scriptsDir: scriptsDir,
 	}
 	w.loadTemplates()
 	return w
@@ -349,7 +351,7 @@ func getPredefinedJobsData() map[string]PredefinedJobData {
 }
 
 func (w *Web) saveJobScript(jobID int64, content string) (string, error) {
-	scriptsDir := filepath.Join(string(filepath.Separator), "data", "scripts")
+	scriptsDir := w.scriptsDir
 	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
 		return "", err
 	}
@@ -552,7 +554,7 @@ func (w *Web) deleteJob(wr http.ResponseWriter, r *http.Request) {
 
 		// Delete only generated predefined-job scripts to avoid removing template/builtin scripts.
 		candidates := []string{
-			filepath.Clean(filepath.Join("/data", "scripts", scriptName)),
+			filepath.Clean(filepath.Join(w.scriptsDir, scriptName)),
 			filepath.Clean(filepath.Join("/app", "data", "scripts", scriptName)), // legacy path from prior relative-save behavior
 		}
 

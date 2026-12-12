@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -88,5 +89,47 @@ func TestLoadIgnoresInvalidPort(t *testing.T) {
 	}
 	if cfg.Server.Port != 4376 {
 		t.Fatalf("port = %d", cfg.Server.Port)
+	}
+}
+
+func TestLoadDefaultDataDir(t *testing.T) {
+	t.Setenv("HERMES_SESSION_SECRET", testutil.SessionSecret)
+	if prev, ok := os.LookupEnv("HERMES_DATA_DIR"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_DATA_DIR", prev) })
+		os.Unsetenv("HERMES_DATA_DIR")
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Database.Path != "/data/jobs.db" {
+		t.Fatalf("Database.Path = %q, want /data/jobs.db", cfg.Database.Path)
+	}
+	if cfg.Logs.Directory != "/data/logs" {
+		t.Fatalf("Logs.Directory = %q, want /data/logs", cfg.Logs.Directory)
+	}
+	if cfg.Scripts.Directory != "/data/scripts" {
+		t.Fatalf("Scripts.Directory = %q, want /data/scripts", cfg.Scripts.Directory)
+	}
+}
+
+func TestLoadDataDirOverride(t *testing.T) {
+	t.Setenv("HERMES_SESSION_SECRET", testutil.SessionSecret)
+	dataDir := t.TempDir()
+	t.Setenv("HERMES_DATA_DIR", dataDir)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := filepath.Join(dataDir, "jobs.db"); cfg.Database.Path != want {
+		t.Fatalf("Database.Path = %q, want %q", cfg.Database.Path, want)
+	}
+	if want := filepath.Join(dataDir, "logs"); cfg.Logs.Directory != want {
+		t.Fatalf("Logs.Directory = %q, want %q", cfg.Logs.Directory, want)
+	}
+	if want := filepath.Join(dataDir, "scripts"); cfg.Scripts.Directory != want {
+		t.Fatalf("Scripts.Directory = %q, want %q", cfg.Scripts.Directory, want)
 	}
 }
