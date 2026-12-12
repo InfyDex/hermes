@@ -43,6 +43,9 @@ services:
     environment:
       - TZ=Asia/Kolkata
       
+      # Optional: Base dir for jobs.db, logs/ and scripts/ (absolute path, no spaces; default /data)
+      # - HERMES_DATA_DIR=/data
+
       # Required: Session signing secret (generate with: openssl rand -hex 32)
       - HERMES_SESSION_SECRET=change-me-to-a-random-64-char-hex-string
 
@@ -101,6 +104,12 @@ Hermes uses two authentication methods:
 | `HERMES_SESSION_REMEMBER_TTL` | No | `720h` | Remember-me session lifetime (30 days) |
 | `HERMES_SECURE_COOKIES` | No | `false` | Set to `true` when serving over HTTPS |
 | `HERMES_TRUST_PROXY` | No | `false` | Trust `X-Forwarded-For` / `X-Real-IP` for login rate limiting (enable behind reverse proxy) |
+
+### Storage environment variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `HERMES_DATA_DIR` | No | `/data` | Base dir for jobs.db, logs/ and scripts/. Must be an absolute path without spaces or special characters. |
 
 ### Fleet environment variables
 
