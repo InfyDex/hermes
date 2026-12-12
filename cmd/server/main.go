@@ -49,7 +49,7 @@ func main() {
 	defer db.Close()
 
 	registry := runners.NewRegistry()
-	registry.Register(runners.NewShellRunner())
+	registry.Register(runners.NewShellRunner(cfg.Scripts.Directory))
 	registry.Register(runners.NewDockerRunner())
 
 	notif := notifier.New(db, &cfg.Notify, cfg.Server.DomainURL, cfg.Server.ServerName)

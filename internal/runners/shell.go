@@ -7,20 +7,25 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
 // ShellRunner executes commands via sh -c.
-type ShellRunner struct{}
+type ShellRunner struct {
+	scriptsDir string
+}
 
-func NewShellRunner() *ShellRunner { return &ShellRunner{} }
+func NewShellRunner(scriptsDir string) *ShellRunner {
+	return &ShellRunner{scriptsDir: scriptsDir}
+}
 
 func (r *ShellRunner) Type() models.RunnerType { return models.RunnerTypeShell }
 
 func (r *ShellRunner) Execute(ctx context.Context, job *models.Job, output io.Writer) (int, error) {
-	normalizePredefinedScript(job)
+	normalizePredefinedScript(job, r.scriptsDir)
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", job.Command)
 	if job.WorkingDir != "" {
@@ -40,13 +45,14 @@ func (r *ShellRunner) Execute(ctx context.Context, job *models.Job, output io.Wr
 	return 0, nil
 }
 
-func normalizePredefinedScript(job *models.Job) {
+func normalizePredefinedScript(job *models.Job, scriptsDir string) {
 	if job == nil || job.PredefinedJobID == "" {
 		return
 	}
 
 	path := strings.TrimSpace(job.Command)
-	if !strings.HasPrefix(path, "/data/scripts/job_") || !strings.HasSuffix(path, "_script.sh") {
+	prefix := filepath.Join(filepath.Clean(scriptsDir), "job_")
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, "_script.sh") {
 		return
 	}
 

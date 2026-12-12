@@ -74,9 +74,9 @@ func TestSessionStore(t *testing.T) *auth.SessionStore {
 	return store
 }
 
-func TestRegistry() *runners.Registry {
+func TestRegistry(t *testing.T) *runners.Registry {
 	reg := runners.NewRegistry()
-	reg.Register(runners.NewShellRunner())
+	reg.Register(runners.NewShellRunner(filepath.Join(t.TempDir(), "scripts")))
 	reg.Register(runners.NewDockerRunner())
 	return reg
 }
@@ -94,7 +94,7 @@ func TestStack(t *testing.T) (*database.DB, *executor.Executor, *scheduler.Sched
 	t.Helper()
 	db := TestDB(t)
 	logsDir := filepath.Join(t.TempDir(), "logs")
-	reg := TestRegistry()
+	reg := TestRegistry(t)
 	notif := notifier.New(db, &config.NotifyConfig{}, "http://localhost", "test")
 	exec := executor.New(db, reg, logsDir, notif)
 	sched := scheduler.New(db, exec)
