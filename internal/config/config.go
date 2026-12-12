@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"time"
 )
@@ -11,6 +12,10 @@ import (
 // defaultDataDir is the base directory for the SQLite database, logs and
 // predefined-job scripts. Override with HERMES_DATA_DIR.
 const defaultDataDir = "/data"
+
+// dataDirPattern restricts HERMES_DATA_DIR to characters that are safe in
+// paths executed via sh -c (no spaces, quotes or shell metacharacters).
+var dataDirPattern = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
 type Config struct {
 	Server   ServerConfig
@@ -86,9 +91,16 @@ func Load() (*Config, error) {
 	cfg := DefaultConfig()
 
 	if envDataDir := os.Getenv("HERMES_DATA_DIR"); envDataDir != "" {
-		cfg.Database.Path = filepath.Join(envDataDir, "jobs.db")
-		cfg.Logs.Directory = filepath.Join(envDataDir, "logs")
-		cfg.Scripts.Directory = filepath.Join(envDataDir, "scripts")
+		absDataDir, err := filepath.Abs(envDataDir)
+		if err != nil {
+			return nil, fmt.Errorf("HERMES_DATA_DIR: %w", err)
+		}
+		if !dataDirPattern.MatchString(absDataDir) {
+			return nil, fmt.Errorf("HERMES_DATA_DIR must be an absolute path without spaces or special characters")
+		}
+		cfg.Database.Path = filepath.Join(absDataDir, "jobs.db")
+		cfg.Logs.Directory = filepath.Join(absDataDir, "logs")
+		cfg.Scripts.Directory = filepath.Join(absDataDir, "scripts")
 	}
 
 	if envPort := os.Getenv("HERMES_PORT"); envPort != "" {

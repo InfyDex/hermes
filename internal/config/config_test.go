@@ -133,3 +133,46 @@ func TestLoadDataDirOverride(t *testing.T) {
 		t.Fatalf("Scripts.Directory = %q, want %q", cfg.Scripts.Directory, want)
 	}
 }
+
+func TestLoadDataDirRelativeBecomesAbsolute(t *testing.T) {
+	t.Setenv("HERMES_SESSION_SECRET", testutil.SessionSecret)
+	tmp := t.TempDir()
+	prevWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("Chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+	t.Setenv("HERMES_DATA_DIR", "relative-data")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := filepath.Join(tmp, "relative-data")
+	if cfg.Database.Path != filepath.Join(want, "jobs.db") {
+		t.Fatalf("Database.Path = %q, want %q", cfg.Database.Path, filepath.Join(want, "jobs.db"))
+	}
+	if cfg.Logs.Directory != filepath.Join(want, "logs") {
+		t.Fatalf("Logs.Directory = %q, want %q", cfg.Logs.Directory, filepath.Join(want, "logs"))
+	}
+	if cfg.Scripts.Directory != filepath.Join(want, "scripts") {
+		t.Fatalf("Scripts.Directory = %q, want %q", cfg.Scripts.Directory, filepath.Join(want, "scripts"))
+	}
+}
+
+func TestLoadDataDirInvalidRejected(t *testing.T) {
+	t.Setenv("HERMES_SESSION_SECRET", testutil.SessionSecret)
+	dirs := []string{
+		filepath.Join(t.TempDir(), "my data"),
+		filepath.Join(t.TempDir(), "data;rm"),
+	}
+	for _, dir := range dirs {
+		t.Setenv("HERMES_DATA_DIR", dir)
+		if _, err := config.Load(); err == nil {
+			t.Fatalf("expected error for HERMES_DATA_DIR %q", dir)
+		}
+	}
+}
