@@ -123,6 +123,35 @@ func TestNormalizePredefinedScript(t *testing.T) {
 	}
 }
 
+func TestNormalizePredefinedScriptTraversal(t *testing.T) {
+	tmp := t.TempDir()
+	scriptsDir := filepath.Join(tmp, "scripts")
+	if err := os.MkdirAll(filepath.Join(scriptsDir, "job_x"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(tmp, "evil_script.sh")
+	content := []byte("#!/bin/sh\r\necho hi\r\n")
+	if err := os.WriteFile(outside, content, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	job := &models.Job{
+		PredefinedJobID: "docker_cleanup",
+		Command:         scriptsDir + "/job_x/../../evil_script.sh",
+	}
+	r := runners.NewShellRunner(scriptsDir)
+	var buf bytes.Buffer
+	_, _ = r.Execute(context.Background(), job, &buf)
+
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("script outside scripts dir was modified via traversal: %q", got)
+	}
+}
+
 func TestNormalizePredefinedScriptOutsideDir(t *testing.T) {
 	dir := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "job_2_script.sh")

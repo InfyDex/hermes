@@ -50,9 +50,10 @@ func normalizePredefinedScript(job *models.Job, scriptsDir string) {
 		return
 	}
 
-	path := strings.TrimSpace(job.Command)
-	prefix := filepath.Join(filepath.Clean(scriptsDir), "job_")
-	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, "_script.sh") {
+	path := filepath.Clean(strings.TrimSpace(job.Command))
+	dir := filepath.Clean(scriptsDir)
+	base := filepath.Base(path)
+	if filepath.Dir(path) != dir || !strings.HasPrefix(base, "job_") || !strings.HasSuffix(base, "_script.sh") {
 		return
 	}
 
