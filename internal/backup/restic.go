@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,12 +54,38 @@ func (r Restic) bin() string {
 	return r.Bin
 }
 
+// resticPassthroughEnv lists the parent-environment variables restic
+// needs beyond the repository settings: proxy, TLS CA and cache
+// locations. Everything else in the parent environment (in particular
+// hermes secrets) is not passed to the child.
+var resticPassthroughEnv = []string{
+	"PATH",
+	"HOME",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"XDG_CACHE_HOME",
+	"RESTIC_CACHE_DIR",
+	"TMPDIR",
+}
+
 // resticEnv builds the child environment: restic settings from the
-// repo plus PATH and HOME so restic can find its cache. It is an
-// allowlist, so hermes secrets and other parent-env values are never
-// inherited by the child.
+// repo plus a small allowlist of parent settings. It is an allowlist,
+// so hermes secrets and other parent-env values are never inherited
+// by the child.
 func resticEnv(repo Repo) []string {
-	env := []string{"RESTIC_REPOSITORY=" + repo.Location}
+	env := make([]string, 0, len(resticPassthroughEnv)+5)
+	for _, name := range resticPassthroughEnv {
+		if value, ok := os.LookupEnv(name); ok && value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	env = append(env, "RESTIC_REPOSITORY="+repo.Location)
 	if repo.Password != "" {
 		env = append(env, "RESTIC_PASSWORD="+repo.Password)
 	}
@@ -70,12 +97,6 @@ func resticEnv(repo Repo) []string {
 	}
 	if repo.Region != "" {
 		env = append(env, "AWS_DEFAULT_REGION="+repo.Region)
-	}
-	if path := os.Getenv("PATH"); path != "" {
-		env = append(env, "PATH="+path)
-	}
-	if home := os.Getenv("HOME"); home != "" {
-		env = append(env, "HOME="+home)
 	}
 	return env
 }
@@ -91,6 +112,30 @@ func scrubSecrets(s string, repo Repo) string {
 	return s
 }
 
+// restic exit codes (restic >= 0.17.1): a missing or uninitialised
+// repository exits 10 and a wrong password exits 12. Every other
+// failure — bad S3 credentials ("Access Denied"), DNS/TLS errors, a
+// missing binary — is treated as unreachable.
+const (
+	resticExitNotInitialised = 10
+	resticExitWrongPassword  = 12
+)
+
+// stderrTailMax bounds how much of the child's stderr is folded into
+// a message.
+const stderrTailMax = 500
+
+// stderrTail returns the last stderrTailMax runes of stderr with
+// secret values scrubbed.
+func stderrTail(stderr []byte, repo Repo) string {
+	scrubbed := scrubSecrets(string(stderr), repo)
+	runes := []rune(scrubbed)
+	if len(runes) > stderrTailMax {
+		runes = runes[len(runes)-stderrTailMax:]
+	}
+	return strings.TrimSpace(string(runes))
+}
+
 func (r Restic) run(ctx context.Context, repo Repo, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, r.bin(), args...)
 	cmd.Env = resticEnv(repo)
@@ -101,7 +146,9 @@ func (r Restic) run(ctx context.Context, repo Repo, args ...string) ([]byte, []b
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
-// Init initialises a new restic repository.
+// Init initialises a new restic repository. If the context expires
+// while restic is still running, the returned error wraps the context
+// error.
 func (r Restic) Init(ctx context.Context, repo Repo) error {
 	_, stderr, err := r.run(ctx, repo, "init")
 	if err == nil {
@@ -111,36 +158,46 @@ func (r Restic) Init(ctx context.Context, repo Repo) error {
 	if msg == "" {
 		msg = err.Error()
 	}
-	return fmt.Errorf("restic init: %s", scrubSecrets(msg, repo))
+	msg = scrubSecrets(msg, repo)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("restic init: %w: %s", ctxErr, msg)
+	}
+	return fmt.Errorf("restic init: %s", msg)
 }
 
 // Test checks reachability of the repository by running
 // `restic cat config` and classifies the failure as ok, not
-// initialised, wrong password or unreachable. All failures are
-// reported as outcomes with a scrubbed message; the call itself does
-// not fail.
+// initialised (exit 10), wrong password (exit 12) or unreachable
+// (anything else, including the caller's deadline firing while restic
+// retries an unreachable backend). All failures are reported as
+// outcomes with a scrubbed message; the call itself does not fail.
 func (r Restic) Test(ctx context.Context, repo Repo) TestResult {
 	stdout, stderr, err := r.run(ctx, repo, "cat", "config")
 	if err == nil {
 		return TestResult{Outcome: OutcomeOK}
 	}
-	if ctx.Err() != nil {
-		// Killed by the caller's deadline/cancellation.
-		return TestResult{Outcome: OutcomeUnreachable, Message: ctx.Err().Error()}
+
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		combined := scrubSecrets(strings.TrimSpace(string(stderr)+string(stdout)), repo)
+		switch exitErr.ExitCode() {
+		case resticExitNotInitialised:
+			return TestResult{Outcome: OutcomeNotInitialised, Message: combined}
+		case resticExitWrongPassword:
+			return TestResult{Outcome: OutcomeWrongPassword, Message: combined}
+		}
 	}
 
-	combined := strings.TrimSpace(string(stderr) + string(stdout))
-	outcome := OutcomeUnreachable
-	switch {
-	case strings.Contains(combined, "wrong password") || strings.Contains(combined, "no key found"):
-		outcome = OutcomeWrongPassword
-	case strings.Contains(combined, "is not a repository") ||
-		strings.Contains(combined, "unable to open config") ||
-		strings.Contains(combined, "no such file or directory"):
-		outcome = OutcomeNotInitialised
+	// Unreachable: restic retries unreachable backends, so the usual
+	// signal is the caller's deadline firing while restic is still
+	// retrying. Report the context error (or the exit error) plus the
+	// scrubbed stderr tail carrying the cause.
+	message := err.Error()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		message = ctxErr.Error()
 	}
-	if combined == "" {
-		combined = err.Error()
+	if tail := stderrTail(stderr, repo); tail != "" {
+		message += ": " + tail
 	}
-	return TestResult{Outcome: outcome, Message: scrubSecrets(combined, repo)}
+	return TestResult{Outcome: OutcomeUnreachable, Message: message}
 }

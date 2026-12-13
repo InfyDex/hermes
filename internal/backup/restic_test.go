@@ -2,6 +2,7 @@ package backup_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,14 +124,22 @@ func TestResticTestOutcomes(t *testing.T) {
 	}{
 		{"ok", "0", "", backup.OutcomeOK},
 		{
-			"not initialised", "1",
-			"Fatal: unable to open config file: stat /repo/config: no such file or directory",
+			"not initialised", "10",
+			"Fatal: repository does not exist: unable to open config file: stat /repo/config: no such file or directory",
 			backup.OutcomeNotInitialised,
 		},
-		{"wrong password", "1", "Fatal: wrong password or no key found", backup.OutcomeWrongPassword},
+		{"wrong password", "12", "Fatal: wrong password or no key found", backup.OutcomeWrongPassword},
 		{
 			"unreachable", "1",
 			"Fatal: Unable to open list: dial tcp: lookup s3.example: no such host",
+			backup.OutcomeUnreachable,
+		},
+		{
+			// Real restic 0.18.1: wrong S3 credentials exit 1 with an
+			// "unable to open config file" message — must NOT be
+			// classified as not initialised.
+			"access denied", "1",
+			"Fatal: unable to open config file: Stat: Access Denied.",
 			backup.OutcomeUnreachable,
 		},
 	}
@@ -174,9 +183,12 @@ func TestResticTestOutcomes(t *testing.T) {
 
 func TestResticTestTimeoutIsUnreachable(t *testing.T) {
 	dir := t.TempDir()
-	// exec so the fake becomes sleep itself and the context kill is
-	// immediate instead of waiting out an orphaned child.
-	script := "#!/bin/sh\nexec sleep 5\n"
+	// The fake prints the cause, then execs sleep so the fake becomes
+	// sleep itself and the context kill is immediate instead of
+	// waiting out an orphaned child. restic retries unreachable
+	// backends, so the deadline firing is the normal unreachable case
+	// and the message must carry the cause.
+	script := "#!/bin/sh\nprintf '%s\\n' \"Fatal: Unable to open list: dial tcp: connection refused\" >&2\nexec sleep 5\n"
 	bin := filepath.Join(dir, "restic")
 	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
 		t.Fatalf("write fake restic: %v", err)
@@ -192,6 +204,70 @@ func TestResticTestTimeoutIsUnreachable(t *testing.T) {
 	}
 	if !strings.Contains(got.Message, "deadline exceeded") {
 		t.Fatalf("message = %q, want deadline exceeded", got.Message)
+	}
+	if !strings.Contains(got.Message, "connection refused") {
+		t.Fatalf("message = %q, want stderr tail with the cause", got.Message)
+	}
+}
+
+func TestResticInitTimeoutWrapsContextError(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' \"loading keys...\" >&2\nexec sleep 5\n"
+	bin := filepath.Join(dir, "restic")
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatalf("write fake restic: %v", err)
+	}
+	r := backup.Restic{Bin: bin}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	err := r.Init(ctx, testRepo())
+	if err == nil {
+		t.Fatal("expected error from Init")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error does not wrap context.DeadlineExceeded: %v", err)
+	}
+	if !strings.Contains(err.Error(), "loading keys") {
+		t.Fatalf("error missing stderr tail: %v", err)
+	}
+}
+
+func TestResticEnvPassesProxyAndCacheSettings(t *testing.T) {
+	// TMPDIR must be an existing dir: t.TempDir() honors it.
+	tmpdir := t.TempDir()
+	t.Setenv("HTTP_PROXY", "http://proxy.example:3128")
+	t.Setenv("https_proxy", "http://proxy.example:3128")
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1")
+	t.Setenv("SSL_CERT_FILE", "/etc/ssl/custom-ca.pem")
+	t.Setenv("SSL_CERT_DIR", "/etc/ssl/certs")
+	t.Setenv("XDG_CACHE_HOME", "/tmp/xdg-cache")
+	t.Setenv("RESTIC_CACHE_DIR", "/tmp/restic-cache")
+	t.Setenv("TMPDIR", tmpdir)
+
+	dir := t.TempDir()
+	bin := writeFakeRestic(t, dir, "0", "")
+	r := backup.Restic{Bin: bin}
+
+	if err := r.Init(context.Background(), testRepo()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	env := readFileOrFatal(t, filepath.Join(dir, "env"))
+	for _, want := range []string{
+		"HTTP_PROXY=http://proxy.example:3128",
+		"https_proxy=http://proxy.example:3128",
+		"NO_PROXY=localhost,127.0.0.1",
+		"SSL_CERT_FILE=/etc/ssl/custom-ca.pem",
+		"SSL_CERT_DIR=/etc/ssl/certs",
+		"XDG_CACHE_HOME=/tmp/xdg-cache",
+		"RESTIC_CACHE_DIR=/tmp/restic-cache",
+		"TMPDIR=" + tmpdir,
+	} {
+		if !strings.Contains(env, want) {
+			t.Errorf("restic env missing %s", want)
+		}
 	}
 }
 
