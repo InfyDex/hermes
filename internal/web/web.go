@@ -371,12 +371,31 @@ func (w *Web) saveJobScript(jobID int64, content string) (string, error) {
 	normalizedContent := strings.ReplaceAll(content, "\r\n", "\n")
 	normalizedContent = strings.ReplaceAll(normalizedContent, "\r", "\n")
 
-	path := filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", jobID))
-	err := os.WriteFile(path, []byte(normalizedContent), 0700)
-	if err == nil {
-		_ = os.Chmod(path, 0700)
+	target := filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", jobID))
+
+	tmp, err := os.CreateTemp(scriptsDir, ".tmp-script-*")
+	if err != nil {
+		return "", err
 	}
-	return path, err
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(normalizedContent); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Chmod(tmpName, 0700); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	return target, nil
 }
 
 func (w *Web) newJob(wr http.ResponseWriter, r *http.Request) {
