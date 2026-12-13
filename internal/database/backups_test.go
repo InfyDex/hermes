@@ -96,6 +96,17 @@ func TestBackupDestinationCRUD(t *testing.T) {
 		t.Fatalf("test result after failure = %+v", tested)
 	}
 
+	if err := db.ClearBackupDestinationTestResult(d.ID); err != nil {
+		t.Fatalf("ClearTestResult: %v", err)
+	}
+	cleared, err := db.GetBackupDestination(d.ID)
+	if err != nil {
+		t.Fatalf("Get after clear: %v", err)
+	}
+	if cleared.LastTestAt != nil || cleared.LastTestOK || cleared.LastTestMessage != "" {
+		t.Fatalf("test result not cleared: %+v", cleared)
+	}
+
 	if err := db.DeleteBackupDestination(d.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}

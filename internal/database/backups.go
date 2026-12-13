@@ -121,6 +121,15 @@ func (db *DB) SetBackupDestinationTestResult(id int64, ok bool, message string) 
 	return err
 }
 
+// ClearBackupDestinationTestResult resets the last_test_* columns,
+// e.g. when an update invalidates a previously recorded test result.
+func (db *DB) ClearBackupDestinationTestResult(id int64) error {
+	_, err := db.conn.Exec(`
+		UPDATE backup_destinations SET last_test_at=NULL, last_test_ok=0, last_test_message=''
+		WHERE id=?`, id)
+	return err
+}
+
 type backupDestinationScanner interface {
 	Scan(dest ...interface{}) error
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/database"
@@ -90,8 +92,12 @@ func TestServiceCreateValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := svc.Create(tc.in); err == nil {
+			_, err := svc.Create(tc.in)
+			if err == nil {
 				t.Fatal("expected validation error")
+			}
+			if !errors.Is(err, backup.ErrInvalidDestination) {
+				t.Fatalf("error = %v, want ErrInvalidDestination", err)
 			}
 		})
 	}
@@ -116,8 +122,8 @@ func TestServiceCreateValidation(t *testing.T) {
 		t.Fatalf("name not trimmed: %q", d.Name)
 	}
 
-	if _, err := svc.Create(validLocalInput()); err == nil {
-		t.Fatal("duplicate name accepted")
+	if _, err := svc.Create(validLocalInput()); !errors.Is(err, backup.ErrDuplicateName) {
+		t.Fatalf("duplicate create = %v, want ErrDuplicateName", err)
 	}
 }
 
@@ -275,8 +281,12 @@ func TestServiceUpdateValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := svc.Update(tc.id, tc.in); err == nil {
+			_, err := svc.Update(tc.id, tc.in)
+			if err == nil {
 				t.Fatal("expected validation error")
+			}
+			if !errors.Is(err, backup.ErrInvalidDestination) {
+				t.Fatalf("error = %v, want ErrInvalidDestination", err)
 			}
 		})
 	}
@@ -490,5 +500,203 @@ func TestServiceTestWrongKey(t *testing.T) {
 	}
 	if err := svc.Init(context.Background(), d.ID); err == nil {
 		t.Fatal("expected error opening stored secrets")
+	}
+}
+
+func TestServiceUpdateClearsTestResult(t *testing.T) {
+	sealer := newTestSealer(t, testKey)
+	dir := t.TempDir()
+	bin := writeFakeRestic(t, dir, "0", "")
+	svc, _ := newTestService(t, sealer, bin)
+
+	recordOK := func(id int64) {
+		t.Helper()
+		if _, err := svc.Test(context.Background(), id); err != nil {
+			t.Fatalf("Test: %v", err)
+		}
+		got, err := svc.Get(id)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if got.LastTestAt == nil || !got.LastTestOK {
+			t.Fatalf("test result not recorded: %+v", got)
+		}
+	}
+	assertCleared := func(what string, d *models.BackupDestination) {
+		t.Helper()
+		if d.LastTestAt != nil || d.LastTestOK || d.LastTestMessage != "" {
+			t.Errorf("%s: stale test result kept: at=%v ok=%v msg=%q",
+				what, d.LastTestAt, d.LastTestOK, d.LastTestMessage)
+		}
+	}
+	assertKept := func(what string, d *models.BackupDestination) {
+		t.Helper()
+		if d.LastTestAt == nil || !d.LastTestOK {
+			t.Errorf("%s: test result dropped: %+v", what, d)
+		}
+	}
+
+	created, err := svc.Create(validS3Input())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	recordOK(created.ID)
+
+	renamed := backup.DestinationInput{
+		Name:     "renamed",
+		Type:     backup.DestinationTypeS3,
+		Location: "s3:https://s3.example/repo",
+		Region:   "us-east-1",
+	}
+	d, err := svc.Update(created.ID, renamed)
+	if err != nil {
+		t.Fatalf("Update name-only: %v", err)
+	}
+	assertKept("name-only update", d)
+
+	d, err = svc.Update(created.ID, renamed)
+	if err != nil {
+		t.Fatalf("Update identical: %v", err)
+	}
+	assertKept("identical update", d)
+
+	d, err = svc.Update(created.ID, mutate(renamed, func(in *backup.DestinationInput) {
+		in.Location = "s3:https://s3.example/other"
+	}))
+	if err != nil {
+		t.Fatalf("Update location: %v", err)
+	}
+	assertCleared("location change", d)
+
+	recordOK(created.ID)
+	d, err = svc.Update(created.ID, mutate(renamed, func(in *backup.DestinationInput) {
+		in.Password = "rotated-password-value"
+	}))
+	if err != nil {
+		t.Fatalf("Update password: %v", err)
+	}
+	assertCleared("credential change", d)
+
+	recordOK(created.ID)
+	d, err = svc.Update(created.ID, mutate(renamed, func(in *backup.DestinationInput) {
+		in.Region = "eu-west-1"
+	}))
+	if err != nil {
+		t.Fatalf("Update region: %v", err)
+	}
+	assertCleared("region change", d)
+
+	recordOK(created.ID)
+	d, err = svc.Update(created.ID, backup.DestinationInput{
+		Name:     "renamed",
+		Type:     backup.DestinationTypeLocal,
+		Location: localLocation,
+		Password: testPassword,
+	})
+	if err != nil {
+		t.Fatalf("Update type: %v", err)
+	}
+	assertCleared("type change", d)
+	if d.Type != backup.DestinationTypeLocal {
+		t.Fatalf("type = %q", d.Type)
+	}
+}
+
+func TestServiceLocalDropsKeys(t *testing.T) {
+	sealer := newTestSealer(t, testKey)
+	path := filepath.Join(t.TempDir(), "test.db")
+	db := testutil.TestDBAtPath(t, path)
+	svc := backup.NewService(db, sealer, backup.Restic{Bin: ""})
+
+	// A local destination never stores key material, even when given.
+	localWithKeys := mutate(validLocalInput(), func(in *backup.DestinationInput) {
+		in.AccessKey = testAccessKey
+		in.SecretKey = testSecretKey
+	})
+	d, err := svc.Create(localWithKeys)
+	if err != nil {
+		t.Fatalf("Create local with keys: %v", err)
+	}
+	_, rawAccess, rawSecret := rawSealed(t, path, d.ID)
+	if rawAccess != "" || rawSecret != "" {
+		t.Fatalf("local destination stored key material: %q %q", rawAccess, rawSecret)
+	}
+
+	// Switching an s3 destination to local drops the stored keys.
+	s3d, err := svc.Create(validS3Input())
+	if err != nil {
+		t.Fatalf("Create s3: %v", err)
+	}
+	rawPassword, rawAccess, rawSecret := rawSealed(t, path, s3d.ID)
+	if rawAccess == "" || rawSecret == "" {
+		t.Fatal("s3 destination missing sealed keys")
+	}
+	d, err = svc.Update(s3d.ID, backup.DestinationInput{
+		Name:     s3d.Name,
+		Type:     backup.DestinationTypeLocal,
+		Location: localLocation,
+		Password: testPassword,
+	})
+	if err != nil {
+		t.Fatalf("Update to local: %v", err)
+	}
+	if d.Type != backup.DestinationTypeLocal {
+		t.Fatalf("type = %q", d.Type)
+	}
+	_, rawAccess, rawSecret = rawSealed(t, path, s3d.ID)
+	if rawAccess != "" || rawSecret != "" {
+		t.Fatalf("keys kept after switching to local: %q %q", rawAccess, rawSecret)
+	}
+	if got, err := sealer.Open(rawPassword); err != nil || got != testPassword {
+		t.Fatalf("password round trip after switch: %q %v", got, err)
+	}
+}
+
+func TestServiceTestAndInitTimeout(t *testing.T) {
+	sealer := newTestSealer(t, testKey)
+	dir := t.TempDir()
+	// Sleeping fake: prints the cause, then execs sleep so the context
+	// kill is immediate instead of waiting out an orphaned child.
+	script := "#!/bin/sh\nprintf '%s\\n' \"Fatal: Unable to open list: dial tcp: connection refused\" >&2\nexec sleep 5\n"
+	bin := filepath.Join(dir, "restic")
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatalf("write fake restic: %v", err)
+	}
+
+	svc, _ := newTestService(t, sealer, bin)
+	svc.TestTimeout = 100 * time.Millisecond
+
+	d, err := svc.Create(validS3Input())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	result, err := svc.Test(context.Background(), d.ID)
+	if err != nil {
+		t.Fatalf("Test: %v", err)
+	}
+	if result.Outcome != backup.OutcomeUnreachable {
+		t.Fatalf("outcome = %q, want unreachable", result.Outcome)
+	}
+	if !strings.Contains(result.Message, "deadline exceeded") {
+		t.Fatalf("message = %q, want deadline exceeded", result.Message)
+	}
+	got, err := svc.Get(d.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.LastTestAt == nil || got.LastTestOK {
+		t.Fatalf("expired test not recorded: at=%v ok=%v", got.LastTestAt, got.LastTestOK)
+	}
+	if !strings.Contains(got.LastTestMessage, "deadline exceeded") {
+		t.Fatalf("last_test_message = %q", got.LastTestMessage)
+	}
+
+	err = svc.Init(context.Background(), d.ID)
+	if err == nil {
+		t.Fatal("expected error from Init")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Init error does not wrap DeadlineExceeded: %v", err)
 	}
 }

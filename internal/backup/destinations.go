@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/models"
@@ -25,6 +26,20 @@ var ErrBackupsDisabled = errors.New("backup: backups are disabled (set HERMES_BA
 // ErrDestinationNotFound is returned when a destination ID does not
 // exist.
 var ErrDestinationNotFound = errors.New("backup: destination not found")
+
+// ErrInvalidDestination marks a validation failure: the input is
+// malformed, which callers map to a client error rather than a server
+// fault.
+var ErrInvalidDestination = errors.New("backup: invalid destination")
+
+// ErrDuplicateName marks a destination name that collides with an
+// existing destination.
+var ErrDuplicateName = errors.New("backup: destination name already exists")
+
+// DefaultTestTimeout bounds Test and Init when the caller's context
+// has no deadline: restic retries unreachable backends for a long
+// time, so a deadline-less call would otherwise hang.
+const DefaultTestTimeout = 60 * time.Second
 
 // DestinationInput carries the plaintext fields of a backup
 // destination. On Update an empty secret field keeps the stored value;
@@ -47,6 +62,9 @@ type Service struct {
 	db     *database.DB
 	sealer *Sealer
 	restic Restic
+	// TestTimeout bounds Test and Init when the caller's context has
+	// no deadline. Zero or negative means DefaultTestTimeout.
+	TestTimeout time.Duration
 }
 
 // NewService returns a Service. sealer may be nil (backups disabled);
@@ -73,17 +91,24 @@ func (s *Service) Create(in DestinationInput) (*models.BackupDestination, error)
 	if d.SealedPassword, err = s.sealer.Seal(in.Password); err != nil {
 		return nil, fmt.Errorf("backup: seal password: %w", err)
 	}
-	if in.AccessKey != "" {
-		if d.SealedAccessKey, err = s.sealer.Seal(in.AccessKey); err != nil {
-			return nil, fmt.Errorf("backup: seal access key: %w", err)
+	// Local repositories have no key material: keys given with a local
+	// destination are dropped rather than stored.
+	if in.Type == DestinationTypeS3 {
+		if in.AccessKey != "" {
+			if d.SealedAccessKey, err = s.sealer.Seal(in.AccessKey); err != nil {
+				return nil, fmt.Errorf("backup: seal access key: %w", err)
+			}
 		}
-	}
-	if in.SecretKey != "" {
-		if d.SealedSecretKey, err = s.sealer.Seal(in.SecretKey); err != nil {
-			return nil, fmt.Errorf("backup: seal secret key: %w", err)
+		if in.SecretKey != "" {
+			if d.SealedSecretKey, err = s.sealer.Seal(in.SecretKey); err != nil {
+				return nil, fmt.Errorf("backup: seal secret key: %w", err)
+			}
 		}
 	}
 	if err := s.db.CreateBackupDestination(&d); err != nil {
+		if isUniqueConstraintViolation(err) {
+			return nil, fmt.Errorf("%w: %q", ErrDuplicateName, d.Name)
+		}
 		return nil, fmt.Errorf("backup: create destination: %w", err)
 	}
 	return &d, nil
@@ -122,18 +147,34 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 			return nil, fmt.Errorf("backup: seal password: %w", err)
 		}
 	}
-	if in.AccessKey != "" {
-		if d.SealedAccessKey, err = s.sealer.Seal(in.AccessKey); err != nil {
-			return nil, fmt.Errorf("backup: seal access key: %w", err)
+	if d.Type == DestinationTypeS3 {
+		if in.AccessKey != "" {
+			if d.SealedAccessKey, err = s.sealer.Seal(in.AccessKey); err != nil {
+				return nil, fmt.Errorf("backup: seal access key: %w", err)
+			}
 		}
-	}
-	if in.SecretKey != "" {
-		if d.SealedSecretKey, err = s.sealer.Seal(in.SecretKey); err != nil {
-			return nil, fmt.Errorf("backup: seal secret key: %w", err)
+		if in.SecretKey != "" {
+			if d.SealedSecretKey, err = s.sealer.Seal(in.SecretKey); err != nil {
+				return nil, fmt.Errorf("backup: seal secret key: %w", err)
+			}
 		}
+	} else {
+		// A local repository has no key material: drop any keys kept
+		// from an s3 destination.
+		d.SealedAccessKey = ""
+		d.SealedSecretKey = ""
 	}
 	if err := s.db.UpdateBackupDestination(&d); err != nil {
 		return nil, fmt.Errorf("backup: update destination: %w", err)
+	}
+	// The stored test result describes the old repository: clear it
+	// whenever type, location, region or credentials changed so a
+	// changed destination never shows "ok". Name-only and identical
+	// updates keep it.
+	if testResultStale(stored, &d) {
+		if err := s.db.ClearBackupDestinationTestResult(id); err != nil {
+			return nil, fmt.Errorf("backup: clear test result: %w", err)
+		}
 	}
 	return s.Get(id)
 }
@@ -175,7 +216,10 @@ func (s *Service) Delete(id int64) error {
 // Test checks the destination repository with `restic cat config` and
 // records the outcome in last_test_*. The error is non-nil only when
 // the stored secrets cannot be opened or the outcome cannot be
-// recorded; the TestResult itself describes the repository.
+// recorded; the TestResult itself describes the repository. When the
+// caller's context carries no deadline, TestTimeout is applied (the
+// call then ends as unreachable), and the outcome is recorded even
+// when the deadline fired.
 func (s *Service) Test(ctx context.Context, id int64) (TestResult, error) {
 	if s.sealer == nil {
 		return TestResult{}, ErrBackupsDisabled
@@ -188,6 +232,8 @@ func (s *Service) Test(ctx context.Context, id int64) (TestResult, error) {
 	if err != nil {
 		return TestResult{}, err
 	}
+	ctx, cancel := s.withTestTimeout(ctx)
+	defer cancel()
 	result := s.restic.Test(ctx, repo)
 	if err := s.db.SetBackupDestinationTestResult(id, result.Outcome == OutcomeOK, result.Message); err != nil {
 		return result, fmt.Errorf("backup: record test result: %w", err)
@@ -196,6 +242,8 @@ func (s *Service) Test(ctx context.Context, id int64) (TestResult, error) {
 }
 
 // Init initialises the destination repository with `restic init`.
+// When the caller's context carries no deadline, TestTimeout is
+// applied.
 func (s *Service) Init(ctx context.Context, id int64) error {
 	if s.sealer == nil {
 		return ErrBackupsDisabled
@@ -208,7 +256,23 @@ func (s *Service) Init(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := s.withTestTimeout(ctx)
+	defer cancel()
 	return s.restic.Init(ctx, repo)
+}
+
+// withTestTimeout returns ctx with the service TestTimeout applied
+// when ctx itself carries no deadline; an explicit caller deadline is
+// left untouched. The returned cancel function must be called.
+func (s *Service) withTestTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	timeout := s.TestTimeout
+	if timeout <= 0 {
+		timeout = DefaultTestTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 // repoFor opens the stored secrets of a destination into a restic Repo.
@@ -244,28 +308,47 @@ func (s *Service) repoFor(d *models.BackupDestination) (Repo, error) {
 // secret is present in the input or, on update, kept from storage.
 func validateDestination(in DestinationInput, hasPassword, hasAccessKey, hasSecretKey bool) error {
 	if strings.TrimSpace(in.Name) == "" {
-		return errors.New("backup: name is required")
+		return fmt.Errorf("%w: name is required", ErrInvalidDestination)
 	}
 	switch in.Type {
 	case DestinationTypeLocal:
 		if !filepath.IsAbs(in.Location) {
-			return fmt.Errorf("backup: local location must be an absolute path, got %q", in.Location)
+			return fmt.Errorf("%w: local location must be an absolute path, got %q", ErrInvalidDestination, in.Location)
 		}
 		if in.Location != filepath.Clean(in.Location) {
-			return fmt.Errorf("backup: local location must be a clean path, got %q", in.Location)
+			return fmt.Errorf("%w: local location must be a clean path, got %q", ErrInvalidDestination, in.Location)
 		}
 	case DestinationTypeS3:
 		if !strings.HasPrefix(in.Location, "s3:") {
-			return fmt.Errorf("backup: s3 location must start with \"s3:\", got %q", in.Location)
+			return fmt.Errorf("%w: s3 location must start with \"s3:\", got %q", ErrInvalidDestination, in.Location)
 		}
 	default:
-		return fmt.Errorf("backup: type must be %q or %q, got %q", DestinationTypeLocal, DestinationTypeS3, in.Type)
+		return fmt.Errorf("%w: type must be %q or %q, got %q", ErrInvalidDestination, DestinationTypeLocal, DestinationTypeS3, in.Type)
 	}
 	if !hasPassword {
-		return errors.New("backup: repository password is required")
+		return fmt.Errorf("%w: repository password is required", ErrInvalidDestination)
 	}
 	if in.Type == DestinationTypeS3 && (!hasAccessKey || !hasSecretKey) {
-		return errors.New("backup: s3 destinations require both access key and secret key")
+		return fmt.Errorf("%w: s3 destinations require both access key and secret key", ErrInvalidDestination)
 	}
 	return nil
+}
+
+// testResultStale reports whether an update changed anything the
+// stored test result describes: type, location, region or any sealed
+// secret. Name-only and identical updates are not stale.
+func testResultStale(stored, updated *models.BackupDestination) bool {
+	return stored.Type != updated.Type ||
+		stored.Location != updated.Location ||
+		stored.Region != updated.Region ||
+		stored.SealedPassword != updated.SealedPassword ||
+		stored.SealedAccessKey != updated.SealedAccessKey ||
+		stored.SealedSecretKey != updated.SealedSecretKey
+}
+
+// isUniqueConstraintViolation reports whether err is SQLite's UNIQUE
+// constraint failure. backup_destinations.name is the only unique key
+// besides the row id, so this means a duplicate destination name.
+func isUniqueConstraintViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
