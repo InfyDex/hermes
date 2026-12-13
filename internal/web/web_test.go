@@ -27,6 +27,11 @@ func newTestWeb(t *testing.T) (*mux.Router, *auth.SessionStore, *testutil.WebDep
 
 func newTestWebWithScriptsDir(t *testing.T) (*mux.Router, *auth.SessionStore, *testutil.WebDeps, string) {
 	t.Helper()
+	return newTestWebWithScriptsDirAt(t, filepath.Join(t.TempDir(), "scripts"))
+}
+
+func newTestWebWithScriptsDirAt(t *testing.T, scriptsDir string) (*mux.Router, *auth.SessionStore, *testutil.WebDeps, string) {
+	t.Helper()
 	db, exec, sched, notif := testutil.TestStack(t)
 	_ = sched.Start()
 	t.Cleanup(func() { sched.Stop() })
@@ -34,7 +39,6 @@ func newTestWebWithScriptsDir(t *testing.T) (*mux.Router, *auth.SessionStore, *t
 	store := testutil.TestSessionStore(t)
 	limiter := auth.NewLoginRateLimiter()
 	fleetMgr := testutil.TestFleetManager(t, db, notif)
-	scriptsDir := filepath.Join(t.TempDir(), "scripts")
 	w := web.New(db, sched, exec, fleetMgr, store, limiter, testutil.TestAuthConfig(), testutil.TestServerConfig(), false, scriptsDir)
 
 	root := mux.NewRouter()
