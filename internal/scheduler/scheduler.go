@@ -12,6 +12,13 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
+var cronParser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+
+func ValidateCron(expr string) error {
+	_, err := cronParser.Parse(expr)
+	return err
+}
+
 type Scheduler struct {
 	cron     *cron.Cron
 	db       *database.DB
@@ -22,7 +29,7 @@ type Scheduler struct {
 }
 
 func New(db *database.DB, exec *executor.Executor) *Scheduler {
-	c := cron.New(cron.WithSeconds(), cron.WithChain(cron.Recover(cron.DefaultLogger)))
+	c := cron.New(cron.WithParser(cronParser), cron.WithChain(cron.Recover(cron.DefaultLogger)))
 	return &Scheduler{
 		cron:     c,
 		db:       db,

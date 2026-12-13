@@ -5,8 +5,22 @@ import (
 	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
+	"github.com/hermes-scheduler/hermes/internal/scheduler"
 	"github.com/hermes-scheduler/hermes/internal/testutil"
 )
+
+func TestValidateCron(t *testing.T) {
+	for _, expr := range []string{"0 0 0 * * *", "*/30 * * * * *", "@daily"} {
+		if err := scheduler.ValidateCron(expr); err != nil {
+			t.Errorf("ValidateCron(%q) = %v, want nil", expr, err)
+		}
+	}
+	for _, expr := range []string{"0 0 * * *", "not a cron", ""} {
+		if err := scheduler.ValidateCron(expr); err == nil {
+			t.Errorf("ValidateCron(%q) = nil, want error", expr)
+		}
+	}
+}
 
 func TestSchedulerAddRemoveNextRun(t *testing.T) {
 	db, _, sched, _ := testutil.TestStack(t)

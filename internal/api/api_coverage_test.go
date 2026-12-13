@@ -96,7 +96,7 @@ func TestAPIInvalidIDPaths(t *testing.T) {
 	}
 }
 
-func TestAPICreateJobInvalidCronLogsScheduleError(t *testing.T) {
+func TestAPICreateJobInvalidCronRejected(t *testing.T) {
 	router, db, _ := newTestAPI(t)
 
 	body, _ := json.Marshal(map[string]string{
@@ -104,16 +104,33 @@ func TestAPICreateJobInvalidCronLogsScheduleError(t *testing.T) {
 	})
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, authRequest(http.MethodPost, "/jobs", body))
-	if rr.Code != http.StatusCreated {
+	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
 	}
 	jobs, err := db.ListJobs()
-	if err != nil || len(jobs) != 1 {
-		t.Fatalf("jobs=%d err=%v", len(jobs), err)
+	if err != nil || len(jobs) != 0 {
+		t.Fatalf("jobs=%d err=%v, want none created", len(jobs), err)
 	}
 }
 
-func TestAPIUpdateJobInvalidCronLogsScheduleError(t *testing.T) {
+func TestAPICreateJobFiveFieldCronRejected(t *testing.T) {
+	router, db, _ := newTestAPI(t)
+
+	body, _ := json.Marshal(map[string]string{
+		"name": "five-field", "cron_expr": "0 0 * * *", "command": "echo",
+	})
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authRequest(http.MethodPost, "/jobs", body))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	jobs, err := db.ListJobs()
+	if err != nil || len(jobs) != 0 {
+		t.Fatalf("jobs=%d err=%v, want none created", len(jobs), err)
+	}
+}
+
+func TestAPIUpdateJobInvalidCronRejected(t *testing.T) {
 	router, db, _ := newTestAPI(t)
 
 	job := &models.Job{
@@ -130,8 +147,15 @@ func TestAPIUpdateJobInvalidCronLogsScheduleError(t *testing.T) {
 	})
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, authRequest(http.MethodPut, "/jobs/1", body))
-	if rr.Code != http.StatusOK {
+	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	updated, err := db.GetJob(1)
+	if err != nil || updated == nil {
+		t.Fatalf("get job: %v", err)
+	}
+	if updated.CronExpr != "0 0 0 * * *" {
+		t.Fatalf("cron_expr=%q, want unchanged %q", updated.CronExpr, "0 0 0 * * *")
 	}
 }
 
