@@ -379,6 +379,17 @@ func (w *Web) newJob(wr http.ResponseWriter, r *http.Request) {
 func (w *Web) createJob(wr http.ResponseWriter, r *http.Request) {
 	job := w.parseJobForm(r)
 	job.ApplyPredefinedOverrides("")
+	if err := scheduler.ValidateCron(job.CronExpr); err != nil {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "New Job",
+			"Job":                job,
+			"Error":              fmt.Sprintf("Invalid cron expression: %s. Use 6 fields, seconds first, e.g. 0 0 2 * * * (daily 02:00)", err),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
 	if err := w.db.CreateJob(job); err != nil {
 		http.Error(wr, err.Error(), http.StatusInternalServerError)
 		return
@@ -461,6 +472,18 @@ func (w *Web) updateJob(wr http.ResponseWriter, r *http.Request) {
 	job := w.parseJobForm(r)
 	job.ID = id
 	job.CreatedAt = existing.CreatedAt
+
+	if err := scheduler.ValidateCron(job.CronExpr); err != nil {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "Edit " + job.Name,
+			"Job":                job,
+			"Error":              fmt.Sprintf("Invalid cron expression: %s. Use 6 fields, seconds first, e.g. 0 0 2 * * * (daily 02:00)", err),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
 
 	if job.PredefinedJobID != "" {
 		scriptContent := r.FormValue("script_content")

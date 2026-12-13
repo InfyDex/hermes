@@ -601,3 +601,79 @@ func TestWebClosedDatabaseErrors(t *testing.T) {
 		t.Fatalf("fleet delete peer location=%q", loc)
 	}
 }
+
+func TestWebCreateJobInvalidCronRejected(t *testing.T) {
+	router, store, deps := newTestWeb(t)
+
+	form := url.Values{}
+	form.Set("name", "bad-cron")
+	form.Set("cron_expr", "0 0 * * *")
+	form.Set("command", "echo")
+	form.Set("runner_type", string(models.RunnerTypeShell))
+	form.Set("status", string(models.JobStatusEnabled))
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, "/jobs/new", form.Encode()))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "Invalid cron expression") {
+		t.Fatalf("body missing error message: %s", rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), `value="bad-cron"`) {
+		t.Fatal("body does not keep the entered name")
+	}
+	jobs, err := deps.DB.ListJobs()
+	if err != nil || len(jobs) != 0 {
+		t.Fatalf("jobs=%d err=%v, want none created", len(jobs), err)
+	}
+}
+
+func TestWebUpdateJobInvalidCronRejected(t *testing.T) {
+	router, store, deps := newTestWeb(t)
+	job := createTestJob(t, deps, "upd-bad-cron", models.JobStatusEnabled)
+
+	form := url.Values{}
+	form.Set("name", "upd-bad-cron")
+	form.Set("cron_expr", "not a cron")
+	form.Set("command", "echo")
+	form.Set("runner_type", string(models.RunnerTypeShell))
+	form.Set("status", string(models.JobStatusEnabled))
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/edit", job.ID), form.Encode()))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "Invalid cron expression") {
+		t.Fatalf("body missing error message: %s", rr.Body.String())
+	}
+	updated, err := deps.DB.GetJob(job.ID)
+	if err != nil || updated == nil {
+		t.Fatalf("get job: %v", err)
+	}
+	if updated.CronExpr != "0 0 0 * * *" {
+		t.Fatalf("cron_expr=%q, want unchanged %q", updated.CronExpr, "0 0 0 * * *")
+	}
+}
+
+func TestWebCreateJobValidCronStillWorks(t *testing.T) {
+	router, store, deps := newTestWeb(t)
+
+	form := url.Values{}
+	form.Set("name", "valid-cron")
+	form.Set("cron_expr", "0 0 0 * * *")
+	form.Set("command", "echo")
+	form.Set("runner_type", string(models.RunnerTypeShell))
+	form.Set("status", string(models.JobStatusEnabled))
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, "/jobs/new", form.Encode()))
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	jobs, err := deps.DB.ListJobs()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs=%d err=%v, want 1 created", len(jobs), err)
+	}
+}
