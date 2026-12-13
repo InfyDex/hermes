@@ -471,8 +471,21 @@ window.onPredefinedChange = function (userChanged) {
             if (userChanged && (!nameField.value || nameField.value.trim() === '')) nameField.value = defaultName;
             if (userChanged && (!descField.value || descField.value.trim() === '')) descField.value = defaultDesc;
 
-            if (!scriptBox.value.trim() && !window.scriptNoAutoFill) {
-                scriptBox.value = defaultScript;
+            var currentScript = scriptBox.value;
+            if (!currentScript.trim()) {
+                if (!window.scriptNoAutoFill) {
+                    scriptBox.value = defaultScript;
+                }
+            } else if (userChanged) {
+                // Replace an unedited default left over from another job
+                // type; edited or stored text stays untouched.
+                var allDefaults = document.querySelectorAll('.pscript');
+                for (var i = 0; i < allDefaults.length; i++) {
+                    if (allDefaults[i].value === currentScript) {
+                        scriptBox.value = defaultScript;
+                        break;
+                    }
+                }
             }
         }
 
