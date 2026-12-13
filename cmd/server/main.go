@@ -13,6 +13,7 @@ import (
 
 	"github.com/hermes-scheduler/hermes/internal/api"
 	"github.com/hermes-scheduler/hermes/internal/auth"
+	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/config"
 	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/executor"
@@ -84,6 +85,14 @@ func main() {
 	limiter := auth.NewLoginRateLimiter()
 	root := mux.NewRouter()
 
+	var backupSealer *backup.Sealer
+	if cfg.Backup.Key != "" {
+		if backupSealer, err = backup.NewSealer(cfg.Backup.Key); err != nil {
+			log.Fatalf("Failed to initialize backup sealer: %v", err)
+		}
+	}
+	backupService := backup.NewService(db, backupSealer, backup.Restic{})
+
 	apiHandler := api.New(db, sched, exec, fleetMgr)
 	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy, cfg.Scripts.Directory)
 
@@ -106,6 +115,7 @@ func main() {
 	adminAPI.Use(auth.BasicAuthMiddleware(&cfg.Auth))
 	apiHandler.RegisterRoutes(adminAPI)
 	apiHandler.RegisterFleetRoutes(adminAPI)
+	api.RegisterBackupRoutes(adminAPI, backupService)
 
 	webRouter := root.NewRoute().MatcherFunc(func(r *http.Request, _ *mux.RouteMatch) bool {
 		path := r.URL.Path
