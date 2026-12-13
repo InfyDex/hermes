@@ -114,7 +114,9 @@ Hermes uses two authentication methods:
 
 > **Volume mount:** mount the Docker volume at the same path as `HERMES_DATA_DIR` (e.g. `-v hermes-data:/srv/hermes` together with `HERMES_DATA_DIR=/srv/hermes`).
 >
-> **Moving data:** changing `HERMES_DATA_DIR` does not move existing data — copy `jobs.db`, `logs/`, and `scripts/` to the new directory yourself. Predefined jobs keep their stored script path, so re-save them after a move.
+> **Moving data:** changing `HERMES_DATA_DIR` does not move existing data. Stop Hermes first, then copy `jobs.db` together with `jobs.db-wal` / `jobs.db-shm` if present (the DB runs in WAL mode), plus `logs/` and `scripts/`. Old executions store absolute log paths, so their logs won't show in the UI after a move.
+>
+> **Predefined job scripts:** back up `scripts/` first. In each predefined job, replace the editor contents with your script from `<new dir>/scripts/job_<id>_script.sh`, then save. The editor shows the DEFAULT script when the old path is gone, and saving that overwrites your copy; until re-saved, these jobs fail.
 
 ### Fleet environment variables
 

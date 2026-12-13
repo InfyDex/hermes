@@ -37,7 +37,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 
 ### Lint / test
 
-- Lint with golangci-lint v1.61 (the version pinned in CI, `.golangci.yml` enables govet, staticcheck, unused, ineffassign, bodyclose, misspell). On Go ≥ 1.23 the v1.61 binary reports false `undefined: cron` typecheck errors, so run it pinned to Go 1.22:
+- Lint with golangci-lint v1.61 (the version pinned in CI, `.golangci.yml` enables govet, staticcheck, unused, ineffassign, bodyclose, misspell). On newer Go (seen with 1.24 and 1.27) the v1.61 binary reports false `undefined: cron` typecheck errors, so run it pinned to Go 1.22:
   `GOTOOLCHAIN=go1.22.12 golangci-lint run ./...`
 - Run the full test suite with the coverage gate (80%):
   `CGO_ENABLED=1 HERMES_SESSION_SECRET=test-secret-at-least-32-bytes-long ./scripts/check-coverage.sh`
@@ -55,7 +55,7 @@ With the server running, create + run a shell job and read its logs via the REST
 
 ```
 curl -u admin:admin -X POST localhost:4376/api/jobs -H 'Content-Type: application/json' \
-  -d '{"name":"smoke","cron_expr":"0 0 * * *","runner_type":"shell","command":"echo hi"}'
+  -d '{"name":"smoke","cron_expr":"0 0 0 * * *","runner_type":"shell","command":"echo hi"}'
 curl -u admin:admin -X POST localhost:4376/api/jobs/1/run
 curl -u admin:admin localhost:4376/api/jobs/1/executions
 curl -u admin:admin localhost:4376/api/executions/1/logs
