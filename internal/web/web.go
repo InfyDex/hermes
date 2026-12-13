@@ -385,6 +385,7 @@ func (w *Web) createJob(wr http.ResponseWriter, r *http.Request) {
 			"Title":              "New Job",
 			"Job":                job,
 			"Error":              fmt.Sprintf("Invalid cron expression: %s. Use 6 fields, seconds first, e.g. 0 0 2 * * * (daily 02:00)", err),
+			"CurrentScript":      r.FormValue("script_content"),
 			"PredefinedJobs":     models.PredefinedJobsRegistry,
 			"PredefinedJobsData": getPredefinedJobsData(),
 		})
@@ -479,6 +480,7 @@ func (w *Web) updateJob(wr http.ResponseWriter, r *http.Request) {
 			"Title":              "Edit " + job.Name,
 			"Job":                job,
 			"Error":              fmt.Sprintf("Invalid cron expression: %s. Use 6 fields, seconds first, e.g. 0 0 2 * * * (daily 02:00)", err),
+			"CurrentScript":      r.FormValue("script_content"),
 			"PredefinedJobs":     models.PredefinedJobsRegistry,
 			"PredefinedJobsData": getPredefinedJobsData(),
 		})

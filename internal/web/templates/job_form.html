@@ -235,7 +235,7 @@
                         <label for="notify_on_success">On Success</label>
                     </div>
                     <div class="form-check" style="margin-bottom:6px;">
-                        <input type="checkbox" id="notify_on_failure" name="notify_on_failure" value="true" {{ if or .Job.NotifyOnFailure (not .Job.ID) }}checked{{ end }}>
+                        <input type="checkbox" id="notify_on_failure" name="notify_on_failure" value="true" {{ if or .Job.NotifyOnFailure (and (not .Job.ID) (not .Error)) }}checked{{ end }}>
                         <label for="notify_on_failure">On Failure (Recommended)</label>
                     </div>
                     <div class="form-check" style="margin-bottom:6px;">
@@ -246,7 +246,7 @@
                 <div>
                     <strong style="display:block;font-size:13px;color:#c9d1d9;margin-bottom:8px;">Delivery Channels</strong>
                     <div class="form-check" style="margin-bottom:6px;">
-                        <input type="checkbox" id="notify_web" name="notify_web" value="true" {{ if or .Job.NotifyWeb (not .Job.ID) }}checked{{ end }}>
+                        <input type="checkbox" id="notify_web" name="notify_web" value="true" {{ if or .Job.NotifyWeb (and (not .Job.ID) (not .Error)) }}checked{{ end }}>
                         <label for="notify_web">In-App (Bell Icon)</label>
                     </div>
                     <div class="form-check" style="margin-bottom:6px;">
@@ -418,8 +418,8 @@
                 break;
             }
         }
-        // if minute value not in step-5 list (edit mode), switch to custom
-        if (!found && (id === 'sd_min' || id === 'sw_min' || id === 'sm_min')) {
+        // any value not in the option list (e.g. "0 75 * * * *") -> keep the raw expr as custom
+        if (!found) {
             setType('custom');
         }
     }

@@ -602,6 +602,20 @@ func TestWebClosedDatabaseErrors(t *testing.T) {
 	}
 }
 
+func checkboxTag(t *testing.T, body, id string) string {
+	t.Helper()
+	i := strings.Index(body, `id="`+id+`"`)
+	if i < 0 {
+		t.Fatalf("%s not found in body", id)
+	}
+	start := strings.LastIndex(body[:i], "<input")
+	end := strings.Index(body[i:], ">")
+	if start < 0 || end < 0 {
+		t.Fatalf("cannot locate %s input tag", id)
+	}
+	return body[start : i+end+1]
+}
+
 func TestWebCreateJobInvalidCronRejected(t *testing.T) {
 	router, store, deps := newTestWeb(t)
 
@@ -611,17 +625,27 @@ func TestWebCreateJobInvalidCronRejected(t *testing.T) {
 	form.Set("command", "echo")
 	form.Set("runner_type", string(models.RunnerTypeShell))
 	form.Set("status", string(models.JobStatusEnabled))
+	form.Set("script_content", "echo CUSTOM_SCRIPT_123")
 
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, "/jobs/new", form.Encode()))
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), "Invalid cron expression") {
-		t.Fatalf("body missing error message: %s", rr.Body.String())
+	body := rr.Body.String()
+	if !strings.Contains(body, "Invalid cron expression") {
+		t.Fatalf("body missing error message: %s", body)
 	}
-	if !strings.Contains(rr.Body.String(), `value="bad-cron"`) {
+	if !strings.Contains(body, `value="bad-cron"`) {
 		t.Fatal("body does not keep the entered name")
+	}
+	if !strings.Contains(body, "echo CUSTOM_SCRIPT_123") {
+		t.Fatal("body does not keep the posted script_content")
+	}
+	for _, id := range []string{"notify_web", "notify_on_failure"} {
+		if tag := checkboxTag(t, body, id); strings.Contains(tag, "checked") {
+			t.Fatalf("%s re-checked on create error: %s", id, tag)
+		}
 	}
 	jobs, err := deps.DB.ListJobs()
 	if err != nil || len(jobs) != 0 {
@@ -639,6 +663,7 @@ func TestWebUpdateJobInvalidCronRejected(t *testing.T) {
 	form.Set("command", "echo")
 	form.Set("runner_type", string(models.RunnerTypeShell))
 	form.Set("status", string(models.JobStatusEnabled))
+	form.Set("script_content", "echo UPDATED_SCRIPT_456")
 
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/edit", job.ID), form.Encode()))
@@ -647,6 +672,9 @@ func TestWebUpdateJobInvalidCronRejected(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), "Invalid cron expression") {
 		t.Fatalf("body missing error message: %s", rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "echo UPDATED_SCRIPT_456") {
+		t.Fatal("body does not keep the posted script_content on update error")
 	}
 	updated, err := deps.DB.GetJob(job.ID)
 	if err != nil || updated == nil {
