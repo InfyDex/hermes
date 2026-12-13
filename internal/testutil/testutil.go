@@ -40,8 +40,15 @@ func SetTestEnv(t *testing.T) func() {
 
 func TestDB(t *testing.T) *database.DB {
 	t.Helper()
-	dir := t.TempDir()
-	db, err := database.New(filepath.Join(dir, "test.db"))
+	return TestDBAtPath(t, filepath.Join(t.TempDir(), "test.db"))
+}
+
+// TestDBAtPath opens a database at path (typically under t.TempDir())
+// and registers cleanup. Tests that inspect the raw SQLite file open
+// path themselves; the returned DB keeps a single connection.
+func TestDBAtPath(t *testing.T, path string) *database.DB {
+	t.Helper()
+	db, err := database.New(path)
 	if err != nil {
 		t.Fatalf("database.New: %v", err)
 	}
