@@ -44,6 +44,7 @@ services:
       - TZ=Asia/Kolkata
       
       # Optional: Base dir for jobs.db, logs/ and scripts/ (absolute path, no spaces; default /data)
+      # If you change this, mount the volume at the same path (e.g. -v hermes-data:/srv/hermes with HERMES_DATA_DIR=/srv/hermes)
       # - HERMES_DATA_DIR=/data
 
       # Required: Session signing secret (generate with: openssl rand -hex 32)
@@ -110,6 +111,10 @@ Hermes uses two authentication methods:
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `HERMES_DATA_DIR` | No | `/data` | Base dir for jobs.db, logs/ and scripts/. Must be an absolute path without spaces or special characters. |
+
+> **Volume mount:** mount the Docker volume at the same path as `HERMES_DATA_DIR` (e.g. `-v hermes-data:/srv/hermes` together with `HERMES_DATA_DIR=/srv/hermes`).
+>
+> **Moving data:** changing `HERMES_DATA_DIR` does not move existing data — copy `jobs.db`, `logs/`, and `scripts/` to the new directory yourself. Predefined jobs keep their stored script path, so re-save them after a move.
 
 ### Fleet environment variables
 
