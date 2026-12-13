@@ -350,6 +350,18 @@ func getPredefinedJobsData() map[string]PredefinedJobData {
 	return res
 }
 
+func (w *Web) renderScriptSaveError(wr http.ResponseWriter, r *http.Request, title string, job *models.Job, scriptContent string, err error) {
+	wr.WriteHeader(http.StatusInternalServerError)
+	w.renderPage(wr, r, "job_form", map[string]interface{}{
+		"Title":              title,
+		"Job":                job,
+		"Error":              "Failed to save script: " + err.Error(),
+		"CurrentScript":      scriptContent,
+		"PredefinedJobs":     models.PredefinedJobsRegistry,
+		"PredefinedJobsData": getPredefinedJobsData(),
+	})
+}
+
 func (w *Web) saveJobScript(jobID int64, content string) (string, error) {
 	scriptsDir := w.scriptsDir
 	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
@@ -410,11 +422,19 @@ func (w *Web) createJob(wr http.ResponseWriter, r *http.Request) {
 
 	if job.PredefinedJobID != "" {
 		scriptContent := r.FormValue("script_content")
-		if scriptContent != "" {
-			if path, err := w.saveJobScript(job.ID, scriptContent); err == nil {
-				job.ApplyPredefinedOverrides(path)
-				w.db.UpdateJob(job)
-			}
+		path, err := w.saveJobScript(job.ID, scriptContent)
+		if err != nil {
+			_ = w.db.DeleteJob(job.ID)
+			job.ID = 0
+			w.renderScriptSaveError(wr, r, "New Job", job, scriptContent, err)
+			return
+		}
+		job.ApplyPredefinedOverrides(path)
+		if err := w.db.UpdateJob(job); err != nil {
+			_ = w.db.DeleteJob(job.ID)
+			job.ID = 0
+			w.renderScriptSaveError(wr, r, "New Job", job, scriptContent, err)
+			return
 		}
 	}
 
@@ -518,11 +538,12 @@ func (w *Web) updateJob(wr http.ResponseWriter, r *http.Request) {
 
 	if job.PredefinedJobID != "" {
 		scriptContent := r.FormValue("script_content")
-		if path, err := w.saveJobScript(job.ID, scriptContent); err == nil {
-			job.ApplyPredefinedOverrides(path)
-		} else {
-			job.ApplyPredefinedOverrides("")
+		path, err := w.saveJobScript(job.ID, scriptContent)
+		if err != nil {
+			w.renderScriptSaveError(wr, r, "Edit "+job.Name, job, scriptContent, err)
+			return
 		}
+		job.ApplyPredefinedOverrides(path)
 	}
 
 	if err := w.db.UpdateJob(job); err != nil {

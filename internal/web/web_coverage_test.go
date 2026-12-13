@@ -368,16 +368,61 @@ func TestWebUpdatePredefinedScriptSaveFails(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/edit", job.ID), form.Encode()))
-	if rr.Code != http.StatusSeeOther {
+	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "Failed to save script") {
+		t.Fatalf("body missing save-error message: %s", body)
+	}
+	if !strings.Contains(body, "echo x") {
+		t.Fatal("body does not keep the posted script on save failure")
 	}
 
 	updated, _ := deps.DB.GetJob(job.ID)
 	if updated == nil {
 		t.Fatal("job not found")
 	}
-	if updated.Command != models.PredefinedJobsRegistry["docker_cleanup"].ScriptPath {
-		t.Fatalf("command=%q want predefined default after save failure", updated.Command)
+	if updated.CronExpr != "0 0 0 * * *" || updated.Command != "/app/scripts/docker-cleanup.sh" {
+		t.Fatalf("job changed after save failure: cron=%q command=%q, want unchanged", updated.CronExpr, updated.Command)
+	}
+	if _, err := os.Stat(scriptsDir); err == nil {
+		t.Fatal("scripts dir should not have been created under a file")
+	}
+}
+
+func TestWebCreatePredefinedScriptSaveFails(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("not a dir"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scriptsDir := filepath.Join(blocker, "scripts")
+
+	router, store, deps, _ := newTestWebWithScriptsDirAt(t, scriptsDir)
+
+	form := url.Values{}
+	form.Set("predefined_job_id", "docker_cleanup")
+	form.Set("name", "create-savefail")
+	form.Set("cron_expr", "0 0 6 * * *")
+	form.Set("runner_type", string(models.RunnerTypeShell))
+	form.Set("status", string(models.JobStatusEnabled))
+	form.Set("script_content", "#!/bin/sh\necho create-x\n")
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, "/jobs/new", form.Encode()))
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "Failed to save script") {
+		t.Fatalf("body missing save-error message: %s", body)
+	}
+	if !strings.Contains(body, "echo create-x") {
+		t.Fatal("body does not keep the posted script on save failure")
+	}
+	jobs, err := deps.DB.ListJobs()
+	if err != nil || len(jobs) != 0 {
+		t.Fatalf("jobs=%d err=%v, want the created row deleted", len(jobs), err)
 	}
 	if _, err := os.Stat(scriptsDir); err == nil {
 		t.Fatal("scripts dir should not have been created under a file")
