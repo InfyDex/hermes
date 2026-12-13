@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -395,6 +396,32 @@ func TestBackupDestinationInit(t *testing.T) {
 		t.Fatalf("init failure status=%d body=%s", rr.Code, rr.Body.String())
 	}
 	assertNoBackupSecrets(t, rr.Body.String())
+}
+
+func TestBackupTestSurvivesCanceledRequest(t *testing.T) {
+	bin := writeBackupFakeRestic(t, "sleep 0.2\nexit 0")
+	root, _, _ := newBackupTestService(t, bin)
+	location := filepath.Join(t.TempDir(), "repo")
+
+	rr := httptest.NewRecorder()
+	root.ServeHTTP(rr, backupRequest(t, http.MethodPost, "/backups/destinations", backupLocalInput("primary", location)))
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	id := int64(decodeBackupMap(t, rr)["id"].(float64))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := backupRequest(t, http.MethodPost, fmt.Sprintf("/backups/destinations/%d/test", id), nil).WithContext(ctx)
+	rr = httptest.NewRecorder()
+	root.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("test status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	resp := decodeBackupMap(t, rr)
+	if resp["outcome"] != string(backup.OutcomeOK) {
+		t.Fatalf("canceled request ctx must not cancel the test: resp=%v", resp)
+	}
 }
 
 func TestBackupDeleteKeepsRepoData(t *testing.T) {

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -74,7 +76,7 @@ type backupHandlers struct {
 func (h *backupHandlers) list(w http.ResponseWriter, r *http.Request) {
 	destinations, err := h.svc.List()
 	if err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+		backupJSONError(w, err)
 		return
 	}
 	resp := make([]backupDestinationResponse, 0, len(destinations))
@@ -92,7 +94,7 @@ func (h *backupHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := h.svc.Create(in)
 	if err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+		backupJSONError(w, err)
 		return
 	}
 	jsonResponse(w, backupDestinationResponseFor(d), http.StatusCreated)
@@ -106,7 +108,7 @@ func (h *backupHandlers) get(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := h.svc.Get(id)
 	if err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+		backupJSONError(w, err)
 		return
 	}
 	jsonResponse(w, backupDestinationResponseFor(d), http.StatusOK)
@@ -125,7 +127,7 @@ func (h *backupHandlers) update(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := h.svc.Update(id, in)
 	if err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+		backupJSONError(w, err)
 		return
 	}
 	jsonResponse(w, backupDestinationResponseFor(d), http.StatusOK)
@@ -140,7 +142,7 @@ func (h *backupHandlers) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.Delete(id); err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+		backupJSONError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -152,14 +154,16 @@ func (h *backupHandlers) test(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid id", http.StatusBadRequest)
 		return
 	}
-	result, err := h.svc.Test(r.Context(), id)
+	// WithoutCancel keeps the test running when the client
+	// disconnects; the service TestTimeout still bounds it.
+	result, err := h.svc.Test(context.WithoutCancel(r.Context()), id)
 	if err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+		backupJSONError(w, err)
 		return
 	}
 	d, err := h.svc.Get(id)
 	if err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+		backupJSONError(w, err)
 		return
 	}
 	jsonResponse(w, map[string]interface{}{
@@ -175,11 +179,25 @@ func (h *backupHandlers) init(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid id", http.StatusBadRequest)
 		return
 	}
-	if err := h.svc.Init(r.Context(), id); err != nil {
-		jsonError(w, err.Error(), backupErrorStatus(err))
+	// WithoutCancel keeps the init running when the client
+	// disconnects; the service TestTimeout still bounds it.
+	if err := h.svc.Init(context.WithoutCancel(r.Context()), id); err != nil {
+		backupJSONError(w, err)
 		return
 	}
 	jsonResponse(w, map[string]bool{"initialized": true}, http.StatusOK)
+}
+
+// backupJSONError writes err using the backup status mapping and logs
+// it when the mapping is a server error, so 500s stay traceable. The
+// message itself carries no secrets: service errors are scrubbed or
+// describe validation only.
+func backupJSONError(w http.ResponseWriter, err error) {
+	status := backupErrorStatus(err)
+	if status >= http.StatusInternalServerError {
+		log.Printf("backup api error: %v", err)
+	}
+	jsonError(w, err.Error(), status)
 }
 
 // backupErrorStatus maps service errors onto HTTP status codes:
