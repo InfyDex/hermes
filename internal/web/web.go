@@ -391,6 +391,18 @@ func (w *Web) createJob(wr http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if job.PredefinedJobID != "" && strings.TrimSpace(r.FormValue("script_content")) == "" {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "New Job",
+			"Job":                job,
+			"Error":              "Script content is required for predefined jobs. Paste your script or click 'Load default script'.",
+			"CurrentScript":      r.FormValue("script_content"),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
 	if err := w.db.CreateJob(job); err != nil {
 		http.Error(wr, err.Error(), http.StatusInternalServerError)
 		return
@@ -443,10 +455,13 @@ func (w *Web) editJob(wr http.ResponseWriter, r *http.Request) {
 	}
 
 	var currentScript string
+	var scriptMissing string
 	if job.PredefinedJobID != "" {
 		b, err := os.ReadFile(job.Command)
 		if err == nil {
 			currentScript = string(b)
+		} else {
+			scriptMissing = job.Command
 		}
 	}
 
@@ -456,6 +471,7 @@ func (w *Web) editJob(wr http.ResponseWriter, r *http.Request) {
 		"PredefinedJobs":     models.PredefinedJobsRegistry,
 		"PredefinedJobsData": getPredefinedJobsData(),
 		"CurrentScript":      currentScript,
+		"ScriptMissing":      scriptMissing,
 	})
 }
 
@@ -487,14 +503,23 @@ func (w *Web) updateJob(wr http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if job.PredefinedJobID != "" && strings.TrimSpace(r.FormValue("script_content")) == "" {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "Edit " + job.Name,
+			"Job":                job,
+			"Error":              "Script content is required for predefined jobs. Paste your script or click 'Load default script'.",
+			"CurrentScript":      r.FormValue("script_content"),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
+
 	if job.PredefinedJobID != "" {
 		scriptContent := r.FormValue("script_content")
-		if scriptContent != "" {
-			if path, err := w.saveJobScript(job.ID, scriptContent); err == nil {
-				job.ApplyPredefinedOverrides(path)
-			} else {
-				job.ApplyPredefinedOverrides("")
-			}
+		if path, err := w.saveJobScript(job.ID, scriptContent); err == nil {
+			job.ApplyPredefinedOverrides(path)
 		} else {
 			job.ApplyPredefinedOverrides("")
 		}

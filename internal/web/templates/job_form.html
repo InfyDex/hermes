@@ -185,7 +185,9 @@
 
         <div class="form-group" id="script_editor_group" style="display:none;">
             <label>System Script Configuration</label>
+            {{ if .ScriptMissing }}<div class="form-error" role="alert">Script file {{ .ScriptMissing }} not found. Paste your script or click 'Load default'.</div>{{ end }}
             <p style="font-size:12px;color:#8b949e;margin-bottom:8px;">You can view and modify the execution script below. Any changes will be cloned securely into your /data volume.</p>
+            <button type="button" class="btn btn-sm" style="margin-bottom:8px" onclick="loadDefaultScript()">Load default script</button>
             <textarea id="script_content" name="script_content" rows="15" style="font-family:monospace;white-space:pre;overflow:auto;background:#0d1117;color:#c9d1d9;padding:12px;width:100%;border:1px solid #30363d;border-radius:6px;resize:vertical;">{{ .CurrentScript }}</textarea>
         </div>
 
@@ -429,6 +431,19 @@
     loadCronExpr(existingCron);
 })();
 
+// Suppress the implicit default-script fill when the stored script is
+// missing or the form is re-rendered after an error, so the default is
+// only ever loaded by the explicit "Load default script" action.
+window.scriptNoAutoFill = {{ if or .ScriptMissing .Error }}true{{ else }}false{{ end }};
+
+window.loadDefaultScript = function () {
+    var pSelect = document.getElementById('predefined_job_id');
+    if (!pSelect || pSelect.value === "") return;
+    var pjobDiv = document.getElementById('pjob_' + pSelect.value);
+    if (!pjobDiv) return;
+    document.getElementById('script_content').value = pjobDiv.querySelector('.pscript').value;
+};
+
 // Toggle visibility/disabled state based on selected template
 window.onPredefinedChange = function (userChanged) {
     var pSelect = document.getElementById('predefined_job_id');
@@ -456,7 +471,7 @@ window.onPredefinedChange = function (userChanged) {
             if (userChanged && (!nameField.value || nameField.value.trim() === '')) nameField.value = defaultName;
             if (userChanged && (!descField.value || descField.value.trim() === '')) descField.value = defaultDesc;
 
-            if (!scriptBox.value.trim() || userChanged) {
+            if ((!scriptBox.value.trim() && !window.scriptNoAutoFill) || userChanged) {
                 scriptBox.value = defaultScript;
             }
         }

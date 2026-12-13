@@ -325,16 +325,19 @@ func TestWebUpdatePredefinedNoScriptContent(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/edit", job.ID), form.Encode()))
-	if rr.Code != http.StatusSeeOther {
+	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "Script content is required") {
+		t.Fatalf("body missing empty-script error: %s", rr.Body.String())
 	}
 
 	updated, _ := deps.DB.GetJob(job.ID)
 	if updated == nil {
 		t.Fatal("job not found")
 	}
-	if updated.Command != models.PredefinedJobsRegistry["docker_cleanup"].ScriptPath {
-		t.Fatalf("command=%q want predefined default", updated.Command)
+	if updated.CronExpr != "0 0 0 * * *" || updated.Command != "/app/scripts/docker-cleanup.sh" {
+		t.Fatalf("job changed: cron=%q command=%q, want unchanged", updated.CronExpr, updated.Command)
 	}
 }
 
@@ -703,5 +706,150 @@ func TestWebCreateJobValidCronStillWorks(t *testing.T) {
 	jobs, err := deps.DB.ListJobs()
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("jobs=%d err=%v, want 1 created", len(jobs), err)
+	}
+}
+func textareaContent(t *testing.T, body, id string) string {
+	t.Helper()
+	marker := `<textarea id="` + id + `"`
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatalf("%s not found in body", id)
+	}
+	open := strings.Index(body[start:], ">")
+	if open < 0 {
+		t.Fatalf("cannot find end of %s open tag", id)
+	}
+	contentStart := start + open + 1
+	end := strings.Index(body[contentStart:], "</textarea>")
+	if end < 0 {
+		t.Fatalf("cannot find close of %s", id)
+	}
+	return body[contentStart : contentStart+end]
+}
+
+func TestWebEditJobMissingScriptShowsWarning(t *testing.T) {
+	router, store, deps := newTestWeb(t)
+	missing := filepath.Join(t.TempDir(), "missing-script.sh")
+	job := &models.Job{
+		Name: "missing-script", CronExpr: "0 0 0 * * *", RunnerType: models.RunnerTypeShell,
+		PredefinedJobID: "docker_cleanup", Command: missing,
+		EnvVars: "{}", Status: models.JobStatusEnabled,
+	}
+	if err := deps.DB.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodGet, fmt.Sprintf("/jobs/%d/edit", job.ID), ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d", rr.Code)
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "Script file "+missing+" not found") {
+		t.Fatalf("body missing missing-script warning")
+	}
+	if got := textareaContent(t, body, "script_content"); got != "" {
+		t.Fatalf("script_content pre-filled with %q, want empty (no silent default)", got)
+	}
+	if !strings.Contains(body, "window.scriptNoAutoFill = true") {
+		t.Fatal("body does not suppress the implicit default-script fill")
+	}
+	if !strings.Contains(body, `onclick="loadDefaultScript()"`) || !strings.Contains(body, "window.loadDefaultScript = function") {
+		t.Fatal("body missing the explicit Load default script action")
+	}
+}
+
+func TestWebEditJobExistingScriptShownAsIs(t *testing.T) {
+	router, store, deps := newTestWeb(t)
+	scriptPath := filepath.Join(t.TempDir(), "stored-script.sh")
+	content := "#!/bin/sh\n# my custom line\necho keep-me\n"
+	if err := os.WriteFile(scriptPath, []byte(content), 0700); err != nil {
+		t.Fatal(err)
+	}
+	job := &models.Job{
+		Name: "stored-script", CronExpr: "0 0 0 * * *", RunnerType: models.RunnerTypeShell,
+		PredefinedJobID: "docker_cleanup", Command: scriptPath,
+		EnvVars: "{}", Status: models.JobStatusEnabled,
+	}
+	if err := deps.DB.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodGet, fmt.Sprintf("/jobs/%d/edit", job.ID), ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d", rr.Code)
+	}
+	body := rr.Body.String()
+	if strings.Contains(body, "not found. Paste your script") {
+		t.Fatal("body shows the missing-script warning although the file exists")
+	}
+	if !strings.Contains(body, "window.scriptNoAutoFill = false") {
+		t.Fatal("body should allow normal auto-fill behavior when the script exists")
+	}
+	if got := textareaContent(t, body, "script_content"); got != content {
+		t.Fatalf("script_content=%q, want %q", got, content)
+	}
+}
+
+func TestWebSaveEmptyScriptRejected(t *testing.T) {
+	router, store, deps, scriptsDir := newTestWebWithScriptsDir(t)
+	job := &models.Job{
+		Name: "empty-script", CronExpr: "0 0 0 * * *", RunnerType: models.RunnerTypeShell,
+		PredefinedJobID: "docker_cleanup", Command: "/app/scripts/docker-cleanup.sh",
+		EnvVars: "{}", Status: models.JobStatusEnabled,
+	}
+	if err := deps.DB.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+
+	base := url.Values{}
+	base.Set("predefined_job_id", "docker_cleanup")
+	base.Set("name", "empty-script")
+	base.Set("cron_expr", "0 0 0 * * *")
+	base.Set("runner_type", string(models.RunnerTypeShell))
+	base.Set("status", string(models.JobStatusEnabled))
+
+	empty := url.Values{}
+	for k, v := range base {
+		empty[k] = v
+	}
+	whitespace := url.Values{}
+	for k, v := range base {
+		whitespace[k] = v
+	}
+	whitespace.Set("script_content", "   ")
+
+	for _, form := range []url.Values{empty, whitespace} {
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/edit", job.ID), form.Encode()))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("update empty/whitespace script status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		if !strings.Contains(rr.Body.String(), "Script content is required") {
+			t.Fatalf("body missing empty-script error: %s", rr.Body.String())
+		}
+	}
+
+	updated, _ := deps.DB.GetJob(job.ID)
+	if updated == nil || updated.CronExpr != "0 0 0 * * *" || updated.Command != "/app/scripts/docker-cleanup.sh" {
+		t.Fatalf("job changed: %+v", updated)
+	}
+	if _, err := os.Stat(filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", job.ID))); !os.IsNotExist(err) {
+		t.Fatalf("script file written despite empty script: %v", err)
+	}
+
+	// create with an empty script must also be rejected, without creating a job
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, "/jobs/new", empty.Encode()))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("create empty script status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "Script content is required") {
+		t.Fatalf("body missing empty-script error: %s", rr.Body.String())
+	}
+	jobs, err := deps.DB.ListJobs()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs=%d err=%v, want only the pre-existing job", len(jobs), err)
 	}
 }
