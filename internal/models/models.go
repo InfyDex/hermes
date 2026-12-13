@@ -125,3 +125,22 @@ type FleetPeersResponse struct {
 	Peers  []Peer        `json:"peers"`
 	Domain string        `json:"domain_url,omitempty"`
 }
+
+// BackupDestination is a configured backup target. The sealed fields
+// hold SealedPassword/SealedAccessKey/SealedSecretKey ciphertexts
+// produced by internal/backup; they are never marshalled to JSON.
+type BackupDestination struct {
+	ID              int64      `json:"id"`
+	Name            string     `json:"name"`
+	Type            string     `json:"type"` // "local" or "s3"
+	Location        string     `json:"location"`
+	SealedPassword  string     `json:"-"`
+	SealedAccessKey string     `json:"-"`
+	SealedSecretKey string     `json:"-"`
+	Region          string     `json:"region"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	LastTestAt      *time.Time `json:"last_test_at,omitempty"`
+	LastTestOK      bool       `json:"last_test_ok"`
+	LastTestMessage string     `json:"last_test_message"`
+}

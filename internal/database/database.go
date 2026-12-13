@@ -106,7 +106,10 @@ func (db *DB) migrate() error {
 		db.conn.Exec(stmt) // ignore errors if columns already exist
 	}
 
-	return db.migrateFleet()
+	if err := db.migrateFleet(); err != nil {
+		return err
+	}
+	return db.migrateBackups()
 }
 
 func (db *DB) ListJobs() ([]models.Job, error) {
