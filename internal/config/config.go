@@ -26,6 +26,11 @@ type Config struct {
 	Scripts  ScriptsConfig
 	Notify   NotifyConfig
 	Fleet    FleetConfig
+	Backup   BackupConfig
+}
+
+type BackupConfig struct {
+	Key string
 }
 
 type FleetConfig struct {
@@ -136,6 +141,13 @@ func Load() (*Config, error) {
 	}
 	if len(cfg.Session.Secret) < 32 {
 		return nil, fmt.Errorf("HERMES_SESSION_SECRET is required and must be at least 32 bytes")
+	}
+	// HERMES_BACKUP_KEY is optional: unset means backups are disabled.
+	if envBackupKey := os.Getenv("HERMES_BACKUP_KEY"); envBackupKey != "" {
+		if len(envBackupKey) < 32 {
+			return nil, fmt.Errorf("HERMES_BACKUP_KEY must be at least 32 bytes")
+		}
+		cfg.Backup.Key = envBackupKey
 	}
 	if envDomain := os.Getenv("HERMES_DOMAIN_URL"); envDomain != "" {
 		cfg.Server.DomainURL = envDomain

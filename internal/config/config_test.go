@@ -176,3 +176,45 @@ func TestLoadDataDirInvalidRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadBackupKeyUnsetDisablesBackups(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	if prev, ok := os.LookupEnv("HERMES_BACKUP_KEY"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_BACKUP_KEY", prev) })
+		os.Unsetenv("HERMES_BACKUP_KEY")
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load with HERMES_BACKUP_KEY unset: %v", err)
+	}
+	if cfg.Backup.Key != "" {
+		t.Fatalf("Backup.Key = %q, want empty (backups disabled)", cfg.Backup.Key)
+	}
+}
+
+func TestLoadBackupKeyTooShortRejected(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	os.Setenv("HERMES_BACKUP_KEY", "too-short")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("expected error for HERMES_BACKUP_KEY shorter than 32 bytes")
+	}
+}
+
+func TestLoadBackupKeyValid(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	key := "backup-key-must-be-at-least-32-bytes-long!"
+	os.Setenv("HERMES_BACKUP_KEY", key)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Backup.Key != key {
+		t.Fatalf("Backup.Key = %q, want %q", cfg.Backup.Key, key)
+	}
+}
