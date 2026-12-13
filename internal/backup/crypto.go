@@ -31,9 +31,14 @@ type Sealer struct {
 
 // NewSealer derives an AES-256-GCM key from key with HKDF-SHA256
 // (RFC 5869, info "hermes-backup-v1") and returns a Sealer. The key
-// should be at least 32 bytes; config.Load enforces that for
-// HERMES_BACKUP_KEY. Never derive the key from HERMES_SESSION_SECRET.
-func NewSealer(key string) *Sealer {
+// must be at least 32 bytes: shorter keys are rejected rather than
+// deriving a predictable key from little entropy. Callers treat an
+// unset backup key as disabled backups. Never derive the key from
+// HERMES_SESSION_SECRET.
+func NewSealer(key string) (*Sealer, error) {
+	if len(key) < 32 {
+		return nil, errors.New("backup: key must be at least 32 bytes")
+	}
 	// aes.NewCipher and cipher.NewGCM cannot fail with a 32-byte key and
 	// the default nonce size, so a panic here means a programming error.
 	block, err := aes.NewCipher(hkdfSHA256([]byte(key), []byte(hkdfInfo), 32))
@@ -44,7 +49,7 @@ func NewSealer(key string) *Sealer {
 	if err != nil {
 		panic(err)
 	}
-	return &Sealer{aead: aead}
+	return &Sealer{aead: aead}, nil
 }
 
 // Seal encrypts plaintext with AES-256-GCM using a fresh random nonce on

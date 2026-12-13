@@ -10,8 +10,36 @@ import (
 
 const testKey = "backup-key-must-be-at-least-32-bytes-long!"
 
+func newTestSealer(t *testing.T, key string) *backup.Sealer {
+	t.Helper()
+	s, err := backup.NewSealer(key)
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
+	return s
+}
+
+func TestNewSealerShortKeyRejected(t *testing.T) {
+	for _, key := range []string{"", "short", string(make([]byte, 31))} {
+		if _, err := backup.NewSealer(key); err == nil {
+			t.Fatalf("expected error for key of length %d", len(key))
+		}
+	}
+	s, err := backup.NewSealer(string(make([]byte, 32)))
+	if err != nil {
+		t.Fatalf("NewSealer with 32-byte key: %v", err)
+	}
+	sealed, err := s.Seal("x")
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if _, err := s.Open(sealed); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+}
+
 func TestSealOpenRoundTrip(t *testing.T) {
-	s := backup.NewSealer(testKey)
+	s := newTestSealer(t, testKey)
 	for _, plaintext := range []string{"hello", `{"jobs":[1,2,3]}`, strings.Repeat("x", 10000)} {
 		sealed, err := s.Seal(plaintext)
 		if err != nil {
@@ -31,7 +59,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 }
 
 func TestSealOpenEmptyString(t *testing.T) {
-	s := backup.NewSealer(testKey)
+	s := newTestSealer(t, testKey)
 	sealed, err := s.Seal("")
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
@@ -46,8 +74,8 @@ func TestSealOpenEmptyString(t *testing.T) {
 }
 
 func TestSealWrongKeyFails(t *testing.T) {
-	s := backup.NewSealer(testKey)
-	other := backup.NewSealer("another-key-that-is-at-least-32-bytes!")
+	s := newTestSealer(t, testKey)
+	other := newTestSealer(t, "another-key-that-is-at-least-32-bytes!")
 	sealed, err := s.Seal("secret data")
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
@@ -58,7 +86,7 @@ func TestSealWrongKeyFails(t *testing.T) {
 }
 
 func TestSealTamperedTextFails(t *testing.T) {
-	s := backup.NewSealer(testKey)
+	s := newTestSealer(t, testKey)
 	sealed, err := s.Seal("secret data")
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
@@ -95,7 +123,7 @@ func TestSealTamperedTextFails(t *testing.T) {
 }
 
 func TestSealSameInputDifferentOutput(t *testing.T) {
-	s := backup.NewSealer(testKey)
+	s := newTestSealer(t, testKey)
 	a, err := s.Seal("same input")
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
