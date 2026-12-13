@@ -98,17 +98,28 @@ func TestWebDashboardStatusAndPeerClasses(t *testing.T) {
 			t.Fatalf("dashboard body missing %q", want)
 		}
 	}
+	for _, want := range []string{"Peer 0", "Peer 1", "Peer 2"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("dashboard body missing inserted peer %q", want)
+		}
+	}
 
 	rr = httptest.NewRecorder()
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodGet, fmt.Sprintf("/jobs/%d", detailJobID), ""))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("job detail status=%d", rr.Code)
 	}
+	if !strings.Contains(rr.Body.String(), "status-0") {
+		t.Fatal("job detail body missing job name")
+	}
 
 	rr = httptest.NewRecorder()
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodGet, fmt.Sprintf("/jobs/%d", emptyJob.ID), ""))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("empty-status job detail status=%d", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), "empty-status") {
+		t.Fatal("empty-status job detail body missing job name")
 	}
 }
 
@@ -465,6 +476,18 @@ func TestWebDeletePredefinedJobCommandMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A real file at a non-matching path must survive the delete: deleteJob
+	// only removes generated predefined scripts whose path matches one of
+	// its known candidate locations.
+	otherScript := filepath.Join(t.TempDir(), fmt.Sprintf("job_%d_script.sh", job.ID))
+	if err := os.WriteFile(otherScript, []byte("keep me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	job.Command = otherScript
+	if err := deps.DB.UpdateJob(job); err != nil {
+		t.Fatal(err)
+	}
+
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/delete", job.ID), ""))
 	if rr.Code != http.StatusSeeOther {
@@ -473,6 +496,13 @@ func TestWebDeletePredefinedJobCommandMismatch(t *testing.T) {
 	gone, _ := deps.DB.GetJob(job.ID)
 	if gone != nil {
 		t.Fatal("job still exists after delete")
+	}
+	data, err := os.ReadFile(otherScript)
+	if err != nil {
+		t.Fatalf("non-matching script file must survive delete: %v", err)
+	}
+	if string(data) != "keep me" {
+		t.Fatalf("surviving script content=%q", data)
 	}
 }
 

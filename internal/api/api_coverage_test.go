@@ -170,11 +170,44 @@ func TestAPIListExecutionsLimitEdgeValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, limit := range []string{"0", "-5", "abc", "201"} {
+	logDir := t.TempDir()
+	base := time.Now().UTC().Add(-time.Hour)
+	for i := 0; i < 60; i++ {
+		e := &models.Execution{
+			JobID: job.ID, StartTime: base.Add(time.Duration(i) * time.Minute),
+			Status: models.ExecStatusSuccess, LogPath: filepath.Join(logDir, "exec.log"), Trigger: "manual",
+		}
+		if err := db.CreateExecution(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The handler defaults to 50 and only honours limits in (0, 200];
+	// anything else falls back to the default.
+	cases := []struct {
+		limit string
+		want  int
+	}{
+		{"", 50},    // no limit -> default
+		{"0", 50},   // invalid -> default
+		{"-5", 50},  // invalid -> default
+		{"abc", 50}, // unparseable -> default
+		{"201", 50}, // above max -> clamped to default
+		{"200", 60}, // at max -> all rows
+		{"3", 3},    // valid -> honoured
+	}
+	for _, tc := range cases {
 		rr := httptest.NewRecorder()
-		router.ServeHTTP(rr, authRequest(http.MethodGet, "/jobs/1/executions?limit="+limit, nil))
+		router.ServeHTTP(rr, authRequest(http.MethodGet, "/jobs/1/executions?limit="+tc.limit, nil))
 		if rr.Code != http.StatusOK {
-			t.Fatalf("limit=%s status=%d", limit, rr.Code)
+			t.Fatalf("limit=%s status=%d", tc.limit, rr.Code)
+		}
+		var execs []map[string]interface{}
+		if err := json.Unmarshal(rr.Body.Bytes(), &execs); err != nil {
+			t.Fatalf("limit=%s body=%s: %v", tc.limit, rr.Body.String(), err)
+		}
+		if len(execs) != tc.want {
+			t.Fatalf("limit=%s returned %d executions, want %d", tc.limit, len(execs), tc.want)
 		}
 	}
 }

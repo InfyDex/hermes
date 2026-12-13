@@ -1,8 +1,10 @@
 package web
 
 import (
+	"bytes"
 	"errors"
 	"html/template"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,7 +41,22 @@ func TestRenderTemplateExecutionError(t *testing.T) {
 	w := newBareWeb(t)
 	// The writer fails, so ExecuteTemplate returns an error and render
 	// logs it instead of panicking.
-	w.render(errWriter{httptest.NewRecorder()}, "dashboard", map[string]interface{}{"Title": "t"})
+	rec := httptest.NewRecorder()
+	wr := errWriter{rec}
+
+	var logBuf bytes.Buffer
+	oldOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(oldOut) })
+
+	w.render(wr, "dashboard", map[string]interface{}{"Title": "t"})
+
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("content-type=%q, want text/html set before execution", ct)
+	}
+	if !strings.Contains(logBuf.String(), "Template error") {
+		t.Fatalf("expected template execution error to be logged, got %q", logBuf.String())
+	}
 }
 
 func TestRenderPageNilDataWithoutSession(t *testing.T) {

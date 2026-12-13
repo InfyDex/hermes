@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hermes-scheduler/hermes/internal/auth"
 	"github.com/hermes-scheduler/hermes/internal/config"
 	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/models"
 	"github.com/hermes-scheduler/hermes/internal/notifier"
-	"github.com/hermes-scheduler/hermes/internal/auth"
 )
 
 const (
@@ -47,10 +47,10 @@ type Manager struct {
 
 func New(db *database.DB, notif *notifier.Notifier, server config.ServerConfig, fleet config.FleetConfig) (*Manager, error) {
 	m := &Manager{
-		db:         db,
-		notifier:   notif,
-		server:     server,
-		fleet:      fleet,
+		db:       db,
+		notifier: notif,
+		server:   server,
+		fleet:    fleet,
 		client: &http.Client{
 			Timeout: httpTimeout,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -60,7 +60,7 @@ func New(db *database.DB, notif *notifier.Notifier, server config.ServerConfig, 
 		missCounts:        make(map[int64]int),
 		lastOfflineNotify: make(map[int64]time.Time),
 		lastOnlineNotify:  make(map[int64]time.Time),
-		stopCh:     make(chan struct{}),
+		stopCh:            make(chan struct{}),
 	}
 	if err := m.ensureNodeSettings(); err != nil {
 		return nil, err
