@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/hermes-scheduler/hermes/internal/auth"
+	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/models"
 	"github.com/hermes-scheduler/hermes/internal/testutil"
 	"github.com/hermes-scheduler/hermes/internal/web"
@@ -39,7 +40,7 @@ func newTestWebWithScriptsDirAt(t *testing.T, scriptsDir string) (*mux.Router, *
 	store := testutil.TestSessionStore(t)
 	limiter := auth.NewLoginRateLimiter()
 	fleetMgr := testutil.TestFleetManager(t, db, notif)
-	w := web.New(db, sched, exec, fleetMgr, store, limiter, testutil.TestAuthConfig(), testutil.TestServerConfig(), false, scriptsDir)
+	w := web.New(db, sched, exec, fleetMgr, store, limiter, testutil.TestAuthConfig(), testutil.TestServerConfig(), false, scriptsDir, backup.NewService(db, nil, backup.Restic{}))
 
 	root := mux.NewRouter()
 	w.RegisterPublicRoutes(root)

@@ -1,0 +1,177 @@
+{{ define "content" }}
+<div class="top-bar">
+    <h2>Backup Destinations</h2>
+    <a href="/" class="btn">Back to Dashboard</a>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ if .Disabled }}
+<div class="card" style="border-color:#d29922">
+    <h3 style="color:#f0f6fc;font-size:16px;margin:0 0 8px">Backups are disabled</h3>
+    <p style="color:#8b949e;font-size:14px;margin:0">Set <code>HERMES_BACKUP_KEY</code> (at least 32 bytes) in the Hermes environment and restart the server to manage backup destinations. Destinations below can still be listed and deleted; creating, editing, testing and initializing requires the key.</p>
+</div>
+{{ end }}
+
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Destinations</h3>
+        {{ if and (not .Disabled) (not .Edit) }}<a href="#new-destination" class="btn btn-primary btn-sm">Add destination</a>{{ end }}
+    </div>
+    {{ if not .Destinations }}
+    <div class="empty-state">
+        <p>{{ if .Disabled }}No backup destinations configured.{{ else }}No backup destinations yet. Add one below.{{ end }}</p>
+    </div>
+    {{ else }}
+    <table>
+        <thead>
+            <tr><th>Name</th><th>Type</th><th>Location</th><th>Last test</th>{{ if not .Disabled }}<th></th>{{ end }}</tr>
+        </thead>
+        <tbody>
+        {{ range .Destinations }}
+            <tr>
+                <td>{{ .Name }}</td>
+                <td>{{ .Type }}{{ if .Region }} <span style="color:#8b949e">({{ .Region }})</span>{{ end }}</td>
+                <td><code>{{ .Location }}</code></td>
+                <td>
+                    {{ if .LastTestAt }}
+                        {{ if .LastTestOK }}<span class="badge badge-success">ok</span>{{ else }}<span class="badge badge-failed">failed</span>{{ end }}
+                        <span style="color:#8b949e;font-size:12px">{{ formatTime .LastTestAt }}</span>
+                        {{ if .LastTestMessage }}<div style="color:#8b949e;font-size:12px">{{ .LastTestMessage }}</div>{{ end }}
+                    {{ else }}
+                        <span style="color:#8b949e;font-size:13px">never tested</span>
+                    {{ end }}
+                </td>
+                {{ if not .Disabled }}
+                <td>
+                    <div class="actions">
+                        <a href="/backups/{{ .ID }}/edit" class="btn btn-sm">Edit</a>
+                        <form method="POST" action="/backups/{{ .ID }}/test" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm">Test</button>
+                        </form>
+                        <form method="POST" action="/backups/{{ .ID }}/init" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm">Init</button>
+                        </form>
+                        <form method="POST" action="/backups/{{ .ID }}/delete" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                        </form>
+                    </div>
+                </td>
+                {{ end }}
+            </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    {{ end }}
+</div>
+
+{{ if and (not .Disabled) .Edit }}
+<div class="card" id="new-destination">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Edit {{ .Edit.Name }}</h3>
+    </div>
+    <p style="color:#8b949e;font-size:13px;margin:0 0 12px">Secrets are stored sealed and never shown again. Leave a secret field blank to keep the stored value.</p>
+    <form method="POST" action="/backups/{{ .Edit.ID }}">
+        <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" name="name" value="{{ .Edit.Name }}" required>
+            </div>
+            <div class="form-group">
+                <label>Type</label>
+                <select name="type">
+                    <option value="local"{{ if eq .Edit.Type "local" }} selected{{ end }}>local</option>
+                    <option value="s3"{{ if eq .Edit.Type "s3" }} selected{{ end }}>s3</option>
+                </select>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Location (absolute path for local, s3: URL for s3)</label>
+            <input type="text" name="location" value="{{ .Edit.Location }}" required>
+        </div>
+        <div class="form-group">
+            <label>Region (s3 only, optional)</label>
+            <input type="text" name="region" value="{{ .Edit.Region }}">
+        </div>
+        <div class="form-group">
+            <label>Repository password</label>
+            <input type="password" name="password" placeholder="leave blank to keep the current password" autocomplete="new-password">
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Access key (s3 only)</label>
+                <input type="password" name="access_key" placeholder="leave blank to keep" autocomplete="new-password">
+            </div>
+            <div class="form-group">
+                <label>Secret key (s3 only)</label>
+                <input type="password" name="secret_key" placeholder="leave blank to keep" autocomplete="new-password">
+            </div>
+        </div>
+        <p style="color:#d29922;font-size:13px;margin:0 0 12px">Keep a copy of the repository password outside Hermes: it is stored sealed and can never be shown again. Losing it means losing access to the backup repository.</p>
+        <button type="submit" class="btn btn-primary">Save changes</button>
+        <a href="/backups" class="btn" style="margin-left:8px">Cancel</a>
+    </form>
+</div>
+{{ end }}
+
+{{ if and (not .Disabled) (not .Edit) }}
+<div class="card" id="new-destination">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Add destination</h3>
+    </div>
+    <form method="POST" action="/backups">
+        <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" name="name" required>
+            </div>
+            <div class="form-group">
+                <label>Type</label>
+                <select name="type">
+                    <option value="local" selected>local</option>
+                    <option value="s3">s3</option>
+                </select>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Location (absolute path for local, s3: URL for s3)</label>
+            <input type="text" name="location" required>
+        </div>
+        <div class="form-group">
+            <label>Region (s3 only, optional)</label>
+            <input type="text" name="region">
+        </div>
+        <div class="form-group">
+            <label>Repository password</label>
+            <input type="password" name="password" required autocomplete="new-password">
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Access key (s3 only)</label>
+                <input type="password" name="access_key" autocomplete="new-password">
+            </div>
+            <div class="form-group">
+                <label>Secret key (s3 only)</label>
+                <input type="password" name="secret_key" autocomplete="new-password">
+            </div>
+        </div>
+        <p style="color:#d29922;font-size:13px;margin:0 0 12px">Keep a copy of the repository password outside Hermes: it is stored sealed and can never be shown again. Losing it means losing access to the backup repository.</p>
+        <button type="submit" class="btn btn-primary">Create destination</button>
+    </form>
+</div>
+{{ end }}
+{{ end }}

@@ -68,6 +68,18 @@ func rawSealed(t *testing.T, path string, id int64) (password, accessKey, secret
 	return password, accessKey, secretKey
 }
 
+func TestServiceEnabled(t *testing.T) {
+	sealer := newTestSealer(t, testKey)
+	enabled, _ := newTestService(t, sealer, "")
+	if !enabled.Enabled() {
+		t.Fatal("service with a sealer must report enabled")
+	}
+	disabled, _ := newTestService(t, nil, "")
+	if disabled.Enabled() {
+		t.Fatal("service without a sealer must report disabled")
+	}
+}
+
 func TestServiceCreateValidation(t *testing.T) {
 	sealer := newTestSealer(t, testKey)
 	svc, _ := newTestService(t, sealer, "")

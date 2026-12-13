@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/hermes-scheduler/hermes/internal/auth"
+	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/config"
 	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/executor"
@@ -35,6 +36,7 @@ type Web struct {
 	scheduler  *scheduler.Scheduler
 	executor   *executor.Executor
 	fleet      *fleet.Manager
+	backup     *backup.Service
 	templates  map[string]*template.Template
 	loginTmpl  *template.Template
 	session    *auth.SessionStore
@@ -45,12 +47,13 @@ type Web struct {
 	scriptsDir string
 }
 
-func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, fleetMgr *fleet.Manager, session *auth.SessionStore, limiter *auth.LoginRateLimiter, authCfg *config.AuthConfig, serverCfg config.ServerConfig, trustProxy bool, scriptsDir string) *Web {
+func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, fleetMgr *fleet.Manager, session *auth.SessionStore, limiter *auth.LoginRateLimiter, authCfg *config.AuthConfig, serverCfg config.ServerConfig, trustProxy bool, scriptsDir string, backupSvc *backup.Service) *Web {
 	w := &Web{
 		db:         db,
 		scheduler:  sched,
 		executor:   exec,
 		fleet:      fleetMgr,
+		backup:     backupSvc,
 		templates:  make(map[string]*template.Template),
 		session:    session,
 		limiter:    limiter,
@@ -136,7 +139,7 @@ func (w *Web) loadTemplates() {
 		},
 	}
 
-	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet"}
+	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups"}
 	for _, page := range pages {
 		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -304,6 +307,14 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/fleet/peers", w.fleetAddPeer).Methods("POST")
 	r.HandleFunc("/fleet/peers/{id}/delete", w.fleetDeletePeer).Methods("POST")
 	r.HandleFunc("/fleet/status", w.fleetStatusJSON).Methods("GET")
+
+	r.HandleFunc("/backups", w.backupsPage).Methods("GET")
+	r.HandleFunc("/backups", w.backupCreate).Methods("POST")
+	r.HandleFunc("/backups/{id}/edit", w.backupEditPage).Methods("GET")
+	r.HandleFunc("/backups/{id}", w.backupUpdate).Methods("POST")
+	r.HandleFunc("/backups/{id}/delete", w.backupDelete).Methods("POST")
+	r.HandleFunc("/backups/{id}/test", w.backupTest).Methods("POST")
+	r.HandleFunc("/backups/{id}/init", w.backupInit).Methods("POST")
 }
 
 func (w *Web) dashboard(wr http.ResponseWriter, r *http.Request) {

@@ -73,6 +73,13 @@ func NewService(db *database.DB, sealer *Sealer, restic Restic) *Service {
 	return &Service{db: db, sealer: sealer, restic: restic}
 }
 
+// Enabled reports whether a backup key is configured. When it is
+// false, Create, Update, Test and Init fail with ErrBackupsDisabled
+// while Get, List and Delete keep working.
+func (s *Service) Enabled() bool {
+	return s.sealer != nil
+}
+
 // Create validates in, seals its secrets and stores a new destination.
 func (s *Service) Create(in DestinationInput) (*models.BackupDestination, error) {
 	if s.sealer == nil {
