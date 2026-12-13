@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"errors"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +17,9 @@ import (
 var cronParser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
 func ValidateCron(expr string) error {
+	if (strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=")) && !strings.Contains(expr, " ") {
+		return errors.New("invalid timezone prefix: expected \"TZ=<zone> <spec>\"")
+	}
 	_, err := cronParser.Parse(expr)
 	return err
 }
@@ -88,6 +93,9 @@ func (s *Scheduler) addJob(job *models.Job) error {
 
 func (s *Scheduler) addJobLocked(job *models.Job) error {
 	jobCopy := *job
+	if err := ValidateCron(jobCopy.CronExpr); err != nil {
+		return err
+	}
 	entryID, err := s.cron.AddFunc(jobCopy.CronExpr, func() {
 		current, err := s.db.GetJob(jobCopy.ID)
 		if err != nil || current == nil || current.Status != models.JobStatusEnabled {

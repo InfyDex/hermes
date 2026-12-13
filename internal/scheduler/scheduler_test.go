@@ -10,15 +10,33 @@ import (
 )
 
 func TestValidateCron(t *testing.T) {
-	for _, expr := range []string{"0 0 0 * * *", "*/30 * * * * *", "@daily"} {
+	for _, expr := range []string{"0 0 0 * * *", "*/30 * * * * *", "@daily", "TZ=UTC 0 0 0 * * *"} {
 		if err := scheduler.ValidateCron(expr); err != nil {
 			t.Errorf("ValidateCron(%q) = %v, want nil", expr, err)
 		}
 	}
-	for _, expr := range []string{"0 0 * * *", "not a cron", ""} {
+	for _, expr := range []string{"0 0 * * *", "not a cron", "", "TZ=UTC", "CRON_TZ=0"} {
 		if err := scheduler.ValidateCron(expr); err == nil {
 			t.Errorf("ValidateCron(%q) = nil, want error", expr)
 		}
+	}
+}
+
+func TestSchedulerAddJobTZPrefixError(t *testing.T) {
+	_, _, sched, _ := testutil.TestStack(t)
+	t.Cleanup(func() { sched.Stop() })
+	_ = sched.Start()
+
+	job := &models.Job{
+		ID:         2,
+		Name:       "tz-prefix",
+		CronExpr:   "TZ=UTC",
+		RunnerType: models.RunnerTypeShell,
+		Command:    "echo",
+		Status:     models.JobStatusEnabled,
+	}
+	if err := sched.AddJob(job); err == nil {
+		t.Fatal("expected error for TZ= prefix without spec")
 	}
 }
 
