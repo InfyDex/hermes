@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -184,5 +185,78 @@ func TestDockerRunnerEcho(t *testing.T) {
 	code, err := r.Execute(context.Background(), job, &buf)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v out=%q", code, err, buf.String())
+	}
+}
+
+func TestRunnerStripsHermesSecrets(t *testing.T) {
+	secrets := map[string]string{
+		"HERMES_SESSION_SECRET":      "session-secret-value",
+		"HERMES_BACKUP_KEY":          "backup-key-value",
+		"HERMES_PASSWORD":            "login-password-value",
+		"HERMES_SMTP_PASS":           "smtp-pass-value",
+		"HERMES_DISCORD_WEBHOOK_URL": "webhook-value",
+	}
+	for name, value := range secrets {
+		t.Setenv(name, value)
+	}
+	// HERMES_ prefix but not a secret: must survive (exact-name stripping).
+	t.Setenv("HERMES_TEST_KEEP", "keep-me")
+
+	runnersList := []struct {
+		name   string
+		runner runners.Runner
+	}{
+		{"shell", runners.NewShellRunner(t.TempDir())},
+		{"docker", runners.NewDockerRunner()},
+	}
+
+	for _, tc := range runnersList {
+		t.Run(tc.name+"/inherited-env", func(t *testing.T) {
+			// No job EnvVars: the child still inherits the parent
+			// environment, minus the hermes secrets.
+			job := &models.Job{Command: "env"}
+			var buf bytes.Buffer
+			code, err := tc.runner.Execute(context.Background(), job, &buf)
+			if err != nil || code != 0 {
+				t.Fatalf("Execute: code=%d err=%v out=%q", code, err, buf.String())
+			}
+			out := buf.String()
+			for name, value := range secrets {
+				if strings.Contains(out, name+"="+value) {
+					t.Errorf("job env leaked %s", name)
+				}
+			}
+			if !strings.Contains(out, "HERMES_TEST_KEEP=keep-me") {
+				t.Errorf("non-secret HERMES_TEST_KEEP missing from job env: %q", out)
+			}
+			if !strings.Contains(out, "PATH=") {
+				t.Errorf("PATH missing from job env")
+			}
+		})
+
+		t.Run(tc.name+"/job-envvars", func(t *testing.T) {
+			// The job's own env_vars are kept, except hermes secrets.
+			job := &models.Job{
+				Command: "env",
+				EnvVars: `{"MY_VAR":"myval","HERMES_PASSWORD":"hijack"}`,
+			}
+			var buf bytes.Buffer
+			code, err := tc.runner.Execute(context.Background(), job, &buf)
+			if err != nil || code != 0 {
+				t.Fatalf("Execute: code=%d err=%v out=%q", code, err, buf.String())
+			}
+			out := buf.String()
+			if !strings.Contains(out, "MY_VAR=myval") {
+				t.Errorf("job env var MY_VAR missing: %q", out)
+			}
+			if strings.Contains(out, "HERMES_PASSWORD=") {
+				t.Errorf("HERMES_PASSWORD leaked into job env: %q", out)
+			}
+			for name, value := range secrets {
+				if strings.Contains(out, name+"="+value) {
+					t.Errorf("job env leaked %s", name)
+				}
+			}
+		})
 	}
 }

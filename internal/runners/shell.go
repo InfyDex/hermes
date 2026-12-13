@@ -105,17 +105,18 @@ func (r *DockerRunner) Execute(ctx context.Context, job *models.Job, output io.W
 }
 
 func applyEnv(cmd *exec.Cmd, envJSON string) {
-	if envJSON == "" || envJSON == "{}" {
-		return
-	}
-
-	// Start with the parent (system) environment to preserve PATH, HOME, etc.
-	cmd.Env = os.Environ()
-
-	var envMap map[string]string
-	if err := json.Unmarshal([]byte(envJSON), &envMap); err == nil {
-		for k, v := range envMap {
-			cmd.Env = append(cmd.Env, k+"="+v)
+	// Start with the parent (system) environment to preserve PATH, HOME,
+	// etc., append the job's own variables, then drop the hermes secrets
+	// so they can never reach the job — not via inheritance and not via
+	// the job's env_vars.
+	env := os.Environ()
+	if envJSON != "" && envJSON != "{}" {
+		var envMap map[string]string
+		if err := json.Unmarshal([]byte(envJSON), &envMap); err == nil {
+			for k, v := range envMap {
+				env = append(env, k+"="+v)
+			}
 		}
 	}
+	cmd.Env = stripHermesSecrets(env)
 }
