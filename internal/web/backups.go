@@ -145,7 +145,14 @@ func (w *Web) backupInit(wr http.ResponseWriter, r *http.Request) {
 	// WithoutCancel keeps the init running when the client
 	// disconnects; the service TestTimeout still bounds it.
 	if err := w.backup.Init(context.WithoutCancel(r.Context()), id); err != nil {
-		backupWebError(wr, r, err)
+		if errors.Is(err, backup.ErrDestinationNotFound) {
+			http.Error(wr, "not found", http.StatusNotFound)
+			return
+		}
+		// The restic message is scrubbed of secrets, so it is
+		// safe to show on the page; log it either way.
+		log.Printf("web: backup init destination %d: %v", id, err)
+		http.Redirect(wr, r, "/backups?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(wr, r, "/backups?notice=Repository+initialized", http.StatusSeeOther)

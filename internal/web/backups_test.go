@@ -298,6 +298,36 @@ func TestBackupWebTestAndInit(t *testing.T) {
 	}
 }
 
+func TestBackupWebInitFailure(t *testing.T) {
+	sealer := newBackupWebSealer(t)
+	failBin := writeBackupWebRestic(t, "echo 'Fatal: repository already exists' >&2\nexit 1")
+	root, store, db := newBackupWeb(t, sealer, failBin)
+	location := filepath.Join(t.TempDir(), "repo")
+	seedBackupWebDestination(t, db, sealer, failBin, "primary", location)
+
+	csrf, getReq := backupWebCSRF(t, root, store, "/backups")
+	rr := backupWebPost(t, root, getReq, "/backups/1/init", backupWebForm(csrf, nil))
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("init status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	loc := rr.Header().Get("Location")
+	if !strings.Contains(loc, "error=") || !strings.Contains(loc, url.QueryEscape("Fatal: repository already exists")) {
+		t.Fatalf("init failure must redirect with the scrubbed restic message, got %q", loc)
+	}
+	if strings.Contains(loc, backupWebPassword) {
+		t.Fatal("init failure redirect must not carry secrets")
+	}
+
+	// The message renders as an error banner on the Backups page.
+	pageRR := httptest.NewRecorder()
+	root.ServeHTTP(pageRR, authenticatedRequest(t, store, http.MethodGet, "/backups?error="+url.QueryEscape("restic init: Fatal: repository already exists"), ""))
+	body := pageRR.Body.String()
+	assertNoBackupWebSecrets(t, body)
+	if !strings.Contains(body, "Fatal: repository already exists") {
+		t.Fatal("init failure message not rendered on the page")
+	}
+}
+
 func TestBackupWebDelete(t *testing.T) {
 	sealer := newBackupWebSealer(t)
 	bin := writeBackupWebRestic(t, "exit 0")
