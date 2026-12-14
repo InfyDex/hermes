@@ -71,6 +71,9 @@ type DatabaseConfig struct {
 
 type LogsConfig struct {
 	Directory string
+	// RetentionDays deletes execution log files older than this many
+	// days. 0 (the default) keeps logs forever.
+	RetentionDays int
 }
 
 type ScriptsConfig struct {
@@ -177,6 +180,18 @@ func Load() (*Config, error) {
 	}
 	if envSMTPFrom := os.Getenv("HERMES_SMTP_FROM"); envSMTPFrom != "" {
 		cfg.Notify.SMTPFrom = envSMTPFrom
+	}
+	// HERMES_LOG_RETENTION_DAYS is optional; unset or 0 keeps logs
+	// forever. Negative and non-numeric values are rejected.
+	if envRetention := os.Getenv("HERMES_LOG_RETENTION_DAYS"); envRetention != "" {
+		days, err := strconv.Atoi(envRetention)
+		if err != nil {
+			return nil, fmt.Errorf("HERMES_LOG_RETENTION_DAYS must be a whole number of days: %w", err)
+		}
+		if days < 0 {
+			return nil, fmt.Errorf("HERMES_LOG_RETENTION_DAYS must not be negative")
+		}
+		cfg.Logs.RetentionDays = days
 	}
 	return cfg, nil
 }

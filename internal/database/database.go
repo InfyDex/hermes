@@ -263,6 +263,32 @@ func (db *DB) ListExecutions(jobID int64, limit int) ([]models.Execution, error)
 	return execs, rows.Err()
 }
 
+// ListRunningExecutions returns every execution whose status is still
+// "running", including stale rows left behind by a crashed run. The
+// log retention sweep uses it to protect in-flight log files.
+func (db *DB) ListRunningExecutions() ([]models.Execution, error) {
+	rows, err := db.conn.Query(`
+		SELECT e.id, e.job_id, j.name, e.start_time, e.end_time, e.exit_code,
+		       e.status, e.log_path, e.trigger_type
+		FROM executions e LEFT JOIN jobs j ON j.id = e.job_id
+		WHERE e.status = ? ORDER BY e.id`, models.ExecStatusRunning)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var execs []models.Execution
+	for rows.Next() {
+		var e models.Execution
+		if err := rows.Scan(&e.ID, &e.JobID, &e.JobName, &e.StartTime, &e.EndTime,
+			&e.ExitCode, &e.Status, &e.LogPath, &e.Trigger); err != nil {
+			return nil, err
+		}
+		execs = append(execs, e)
+	}
+	return execs, rows.Err()
+}
+
 func (db *DB) GetEnabledJobs() ([]models.Job, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, predefined_job_id, name, description, cron_expr, runner_type, command,

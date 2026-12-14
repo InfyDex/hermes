@@ -218,3 +218,47 @@ func TestLoadBackupKeyValid(t *testing.T) {
 		t.Fatalf("Backup.Key = %q, want %q", cfg.Backup.Key, key)
 	}
 }
+
+func TestLoadLogRetentionDaysDefault(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	if prev, ok := os.LookupEnv("HERMES_LOG_RETENTION_DAYS"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_LOG_RETENTION_DAYS", prev) })
+		os.Unsetenv("HERMES_LOG_RETENTION_DAYS")
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Logs.RetentionDays != 0 {
+		t.Fatalf("RetentionDays = %d, want 0 (keep forever)", cfg.Logs.RetentionDays)
+	}
+}
+
+func TestLoadLogRetentionDaysValid(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	t.Cleanup(func() { os.Unsetenv("HERMES_LOG_RETENTION_DAYS") })
+	os.Setenv("HERMES_LOG_RETENTION_DAYS", "14")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Logs.RetentionDays != 14 {
+		t.Fatalf("RetentionDays = %d, want 14", cfg.Logs.RetentionDays)
+	}
+}
+
+func TestLoadLogRetentionDaysInvalid(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	t.Cleanup(func() { os.Unsetenv("HERMES_LOG_RETENTION_DAYS") })
+	for _, value := range []string{"-1", "abc", "7.5"} {
+		os.Setenv("HERMES_LOG_RETENTION_DAYS", value)
+		if _, err := config.Load(); err == nil {
+			t.Fatalf("expected error for HERMES_LOG_RETENTION_DAYS=%q", value)
+		}
+	}
+}

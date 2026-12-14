@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -69,6 +70,26 @@ func main() {
 
 	if err := db.ClearOldNotifications(30); err != nil {
 		log.Printf("Warning: failed to clear old notifications: %v", err)
+	}
+
+	// Execution log retention: sweep at boot and every 24h while the
+	// server runs. HERMES_LOG_RETENTION_DAYS=0 (default) keeps logs
+	// forever and skips the sweep entirely.
+	retentionStop := make(chan struct{})
+	if cfg.Logs.RetentionDays > 0 {
+		exec.RunLogRetention(cfg.Logs.RetentionDays)
+		go func() {
+			ticker := time.NewTicker(24 * time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					exec.RunLogRetention(cfg.Logs.RetentionDays)
+				case <-retentionStop:
+					return
+				}
+			}
+		}()
 	}
 
 	jobs, err := db.ListJobs()
@@ -135,6 +156,7 @@ func main() {
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		<-sigCh
 		log.Println("Shutting down...")
+		close(retentionStop)
 		fleetMgr.Stop()
 		sched.Stop()
 		server.Close()
