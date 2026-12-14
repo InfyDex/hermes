@@ -226,6 +226,44 @@ func TestBackupWebEditKeepsSecrets(t *testing.T) {
 	}
 }
 
+func TestBackupWebUpdateDuplicateName(t *testing.T) {
+	sealer := newBackupWebSealer(t)
+	bin := writeBackupWebRestic(t, "exit 0")
+	root, store, db := newBackupWeb(t, sealer, bin)
+	location := filepath.Join(t.TempDir(), "repo")
+	seedBackupWebDestination(t, db, sealer, bin, "primary", location)
+	seedBackupWebDestination(t, db, sealer, bin, "second", location)
+
+	csrf, getReq := backupWebCSRF(t, root, store, "/backups/2/edit")
+	form := backupWebForm(csrf, map[string]string{
+		"name":     "primary",
+		"type":     "local",
+		"location": location,
+		"password": "",
+	})
+	rr := backupWebPost(t, root, getReq, "/backups/2", form)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("update status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	loc := rr.Header().Get("Location")
+	u, err := url.Parse(loc)
+	if err != nil {
+		t.Fatalf("parse redirect %q: %v", loc, err)
+	}
+	if msg := u.Query().Get("error"); !strings.Contains(msg, "already exists") {
+		t.Fatalf("expected duplicate-name error banner, redirect=%q", loc)
+	}
+
+	svc := backup.NewService(db, sealer, backup.Restic{Bin: bin})
+	d, err := svc.Get(2)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if d.Name != "second" {
+		t.Fatalf("name changed after rejected rename: %q", d.Name)
+	}
+}
+
 func TestBackupWebEditPageNeverPrefillsSecrets(t *testing.T) {
 	sealer := newBackupWebSealer(t)
 	bin := writeBackupWebRestic(t, "exit 0")

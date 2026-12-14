@@ -216,6 +216,16 @@ func TestBackupDestinationValidation(t *testing.T) {
 		t.Fatalf("create status=%d body=%s", rr.Code, rr.Body.String())
 	}
 	id := int64(decodeBackupMap(t, rr)["id"].(float64))
+	rr = httptest.NewRecorder()
+	root.ServeHTTP(rr, backupRequest(t, http.MethodPut, fmt.Sprintf("/backups/destinations/%d", id), backupLocalInput("primary", location)))
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("duplicate rename status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	rr = httptest.NewRecorder()
+	root.ServeHTTP(rr, backupRequest(t, http.MethodGet, fmt.Sprintf("/backups/destinations/%d", id), nil))
+	if name := decodeBackupMap(t, rr)["name"]; name != "other" {
+		t.Fatalf("name after rejected rename = %v, want other", name)
+	}
 	bad := backupLocalInput("bad", location+"/../repo")
 	rr = httptest.NewRecorder()
 	root.ServeHTTP(rr, backupRequest(t, http.MethodPut, fmt.Sprintf("/backups/destinations/%d", id), bad))

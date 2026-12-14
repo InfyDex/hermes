@@ -33,7 +33,7 @@ Jobs run as the same user as the Hermes server, so in principle a job could read
 
 | Field | Required | Notes |
 |-------|----------|-------|
-| `name` | yes | Unique; duplicates are rejected on create (`409`). |
+| `name` | yes | Unique; duplicates are rejected on create and on rename (`409`). |
 | `type` | yes | `local` or `s3`. |
 | `location` | yes | Local: absolute, clean path. S3: must start with `s3:`. |
 | `password` | yes | The restic repository password. Sealed at rest. |
@@ -69,12 +69,12 @@ All endpoints are under `/api` and require HTTP Basic Auth:
 | GET | `/api/backups/destinations` | List all destinations (ordered by name). |
 | POST | `/api/backups/destinations` | Create a destination (`201`). |
 | GET | `/api/backups/destinations/{id}` | Get one destination. |
-| PUT | `/api/backups/destinations/{id}` | Update; empty secret fields keep stored values. |
+| PUT | `/api/backups/destinations/{id}` | Update; empty secret fields keep stored values; `409` when the new name is taken. |
 | DELETE | `/api/backups/destinations/{id}` | Delete configuration only (`204`). |
 | POST | `/api/backups/destinations/{id}/test` | Test repository connectivity. |
 | POST | `/api/backups/destinations/{id}/init` | Initialise the repository. |
 
-Status codes: `400` validation error, `404` unknown destination, `409` duplicate name (on create), `503` backups disabled (no `HERMES_BACKUP_KEY`). Request bodies are limited to 16 KiB and unknown JSON fields are rejected.
+Status codes: `400` validation error, `404` unknown destination, `409` duplicate name (on create or rename), `503` backups disabled (no `HERMES_BACKUP_KEY`). Request bodies are limited to 16 KiB and unknown JSON fields are rejected.
 
 Create a local destination:
 

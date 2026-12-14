@@ -255,6 +255,34 @@ func TestServiceUpdateKeepsSecrets(t *testing.T) {
 	}
 }
 
+func TestServiceUpdateDuplicateName(t *testing.T) {
+	sealer := newTestSealer(t, testKey)
+	bin := writeFakeRestic(t, t.TempDir(), "0", "")
+	svc, _ := newTestService(t, sealer, bin)
+
+	first, err := svc.Create(validLocalInput())
+	if err != nil {
+		t.Fatalf("Create first: %v", err)
+	}
+	second := mutate(validLocalInput(), func(in *backup.DestinationInput) { in.Name = "local-two" })
+	if _, err := svc.Create(second); err != nil {
+		t.Fatalf("Create second: %v", err)
+	}
+
+	rename := mutate(validLocalInput(), func(in *backup.DestinationInput) { in.Name = "local-two" })
+	if _, err := svc.Update(first.ID, rename); !errors.Is(err, backup.ErrDuplicateName) {
+		t.Fatalf("duplicate rename = %v, want ErrDuplicateName", err)
+	}
+
+	stored, err := svc.Get(first.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if stored.Name != "local-one" {
+		t.Fatalf("name changed after rejected rename: %q", stored.Name)
+	}
+}
+
 func TestServiceUpdateValidation(t *testing.T) {
 	sealer := newTestSealer(t, testKey)
 	svc, _ := newTestService(t, sealer, "")

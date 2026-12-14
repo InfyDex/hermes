@@ -172,6 +172,9 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 		d.SealedSecretKey = ""
 	}
 	if err := s.db.UpdateBackupDestination(&d); err != nil {
+		if isUniqueConstraintViolation(err) {
+			return nil, fmt.Errorf("%w: %q", ErrDuplicateName, d.Name)
+		}
 		return nil, fmt.Errorf("backup: update destination: %w", err)
 	}
 	// The stored test result describes the old repository: clear it
