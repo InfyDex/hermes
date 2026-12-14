@@ -2,12 +2,12 @@
 
 Hermes can store the configuration of [restic](https://restic.net) backup repositories ("destinations"), test that they are reachable, and initialise them. Backups are **optional**: without a backup key the rest of Hermes works exactly as before.
 
-> **Not available yet:** Hermes does not schedule or run backups itself, and there is no restore or repository-browsing feature yet. It manages destination configuration and connectivity only — the actual backup runs are up to you (for example a restic command in a scheduled shell job, or restic run elsewhere against the same repository).
+> **Not available yet:** Hermes does not schedule or run backups itself, and there is no restore or repository-browsing feature yet. It manages destination configuration and connectivity only — the actual backup runs are up to you (for example a restic command in a scheduled shell job, or restic run elsewhere against the same repository). Note that scheduled jobs do **not** receive Hermes' secrets — see [Secrets and scheduled jobs](#secrets-and-scheduled-jobs).
 
 ## Requirements
 
-1. **restic 0.17.1 or newer** installed and on `PATH` where Hermes runs. Hermes executes the `restic` binary itself (`restic init`, `restic cat config`); for Docker deployments restic must be available inside the Hermes container.
-2. **`HERMES_BACKUP_KEY`** set to a secret of at least 32 bytes. Without it, backups are disabled: destinations can still be listed, viewed and deleted, but creating, updating, testing and initialising are rejected (the Web UI shows an explanatory card; the API returns `503`).
+1. **restic** available where Hermes runs. The official Docker image bundles restic 0.20.0; for other deployments install restic 0.17.1 or newer on `PATH`. Hermes executes the `restic` binary itself (`restic init`, `restic cat config`).
+2. **`HERMES_BACKUP_KEY`** set to a secret of at least 32 bytes. Without it, backups are disabled: creating, updating, testing and initialising are rejected (the API returns `503`). Destinations can still be listed, viewed and deleted **via the REST API**; the Web UI instead shows an explanatory card and hides all destination actions, including delete.
 
 ## The backup key
 
@@ -23,11 +23,17 @@ and set it as `HERMES_BACKUP_KEY` (for Docker Compose: `HERMES_BACKUP_KEY=...` i
 - **Losing the key means re-entering every destination secret.** The sealed values cannot be opened without it, and changing the key has the same effect. Never derive it from `HERMES_SESSION_SECRET`.
 - Destination records live in `jobs.db`. Keep a copy of each repository password **outside Hermes** (for example in a password manager) so you can re-enter the secrets if the key or the database is ever lost.
 
+## Secrets and scheduled jobs
+
+Hermes strips its own secrets from the environment of every job it runs: `HERMES_SESSION_SECRET`, `HERMES_BACKUP_KEY`, `HERMES_PASSWORD`, `HERMES_SMTP_PASS` and `HERMES_DISCORD_WEBHOOK_URL` never reach a job process — not through inheritance and not through the job's own `env_vars` (the job's variables are merged in first, then the secrets are dropped from the combined environment). A scheduled shell job that runs restic therefore cannot pick up the backup key or repository passwords from its environment; the job script must provide the repository credentials itself (for example by reading a file that only the script can access).
+
+Jobs run as the same user as the Hermes server, so in principle a job could read the server process' environment through `/proc/<server pid>/environ`. **Only trusted people should be able to create and edit jobs.**
+
 ## Destinations
 
 | Field | Required | Notes |
 |-------|----------|-------|
-| `name` | yes | Unique; duplicates are rejected (`409`). |
+| `name` | yes | Unique; duplicates are rejected on create (`409`). |
 | `type` | yes | `local` or `s3`. |
 | `location` | yes | Local: absolute, clean path. S3: must start with `s3:`. |
 | `password` | yes | The restic repository password. Sealed at rest. |
@@ -68,7 +74,7 @@ All endpoints are under `/api` and require HTTP Basic Auth:
 | POST | `/api/backups/destinations/{id}/test` | Test repository connectivity. |
 | POST | `/api/backups/destinations/{id}/init` | Initialise the repository. |
 
-Status codes: `400` validation error, `404` unknown destination, `409` duplicate name, `503` backups disabled (no `HERMES_BACKUP_KEY`). Request bodies are limited to 16 KiB and unknown JSON fields are rejected.
+Status codes: `400` validation error, `404` unknown destination, `409` duplicate name (on create), `503` backups disabled (no `HERMES_BACKUP_KEY`). Request bodies are limited to 16 KiB and unknown JSON fields are rejected.
 
 Create a local destination:
 

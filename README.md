@@ -131,9 +131,11 @@ Hermes uses two authentication methods:
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (list/view/delete still work). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
+| `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (the REST API can still list, view and delete; the Web UI hides destination actions). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
 
 See [Backup Guide](docs/backups.md) for destination setup (local and S3), the REST API and the Web UI.
+
+> **Behavior change — job secrets:** Hermes no longer passes its own secrets (`HERMES_SESSION_SECRET`, `HERMES_BACKUP_KEY`, `HERMES_PASSWORD`, `HERMES_SMTP_PASS`, `HERMES_DISCORD_WEBHOOK_URL`) to executed jobs — even if a job's `env_vars` sets them. Jobs run as the server user and could in principle read the server's environment via `/proc/<server pid>/environ`, so only trusted people should create jobs. Details: [Secrets and scheduled jobs](docs/backups.md#secrets-and-scheduled-jobs).
 
 ### Fleet environment variables
 
