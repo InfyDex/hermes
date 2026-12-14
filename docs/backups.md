@@ -7,7 +7,7 @@ Hermes can store the configuration of [restic](https://restic.net) backup reposi
 ## Requirements
 
 1. **restic** available where Hermes runs. The official Docker image bundles restic 0.20.0; for other deployments install restic 0.17.1 or newer on `PATH`. Hermes executes the `restic` binary itself (`restic init`, `restic cat config`).
-2. **`HERMES_BACKUP_KEY`** set to a secret of at least 32 bytes. Without it, backups are disabled: creating, updating, testing and initialising are rejected (the API returns `503`). Destinations can still be listed, viewed and deleted **via the REST API**; the Web UI instead shows an explanatory card and hides all destination actions, including delete.
+2. **`HERMES_BACKUP_KEY`** set to a secret of at least 32 bytes. Without it, backups are disabled: creating, updating, testing and initialising are rejected (the API returns `503`). Destinations can still be listed, viewed and deleted **via the REST API**; the Web UI shows an explanatory card and hides the add, edit, test and init actions, keeping only the Delete button.
 
 ## The backup key
 
@@ -109,7 +109,7 @@ The JSON responses never contain secrets; they include `last_test_at`, `last_tes
 
 ## Web UI
 
-Open **Backups** in the navigation (`/backups`) to list destinations with their last-test badge, create and edit destinations, and run test/init/delete from the list. Without `HERMES_BACKUP_KEY` the page explains how to enable backups.
+Open **Backups** in the navigation (`/backups`) to list destinations with their last-test badge, create and edit destinations, and run test/init/delete from the list. Without `HERMES_BACKUP_KEY` the page explains how to enable backups and keeps only the Delete button working (add, edit, test and init stay hidden).
 
 ## Execution log retention
 

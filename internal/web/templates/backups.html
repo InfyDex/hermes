@@ -34,7 +34,7 @@
     {{ else }}
     <table>
         <thead>
-            <tr><th>Name</th><th>Type</th><th>Location</th><th>Last test</th>{{ if not .Disabled }}<th></th>{{ end }}</tr>
+            <tr><th>Name</th><th>Type</th><th>Location</th><th>Last test</th><th></th></tr>
         </thead>
         <tbody>
         {{ range .Destinations }}
@@ -51,9 +51,9 @@
                         <span style="color:#8b949e;font-size:13px">never tested</span>
                     {{ end }}
                 </td>
-                {{ if not $.Disabled }}
                 <td>
                     <div class="actions">
+                        {{ if not $.Disabled }}
                         <a href="/backups/{{ .ID }}/edit" class="btn btn-sm">Edit</a>
                         <form method="POST" action="/backups/{{ .ID }}/test" style="margin:0">
                             <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
@@ -63,13 +63,13 @@
                             <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
                             <button type="submit" class="btn btn-sm">Init</button>
                         </form>
+                        {{ end }}
                         <form method="POST" action="/backups/{{ .ID }}/delete" style="margin:0">
                             <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
                             <button type="submit" class="btn btn-sm btn-danger">Delete</button>
                         </form>
                     </div>
                 </td>
-                {{ end }}
             </tr>
         {{ end }}
         </tbody>

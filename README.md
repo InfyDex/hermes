@@ -131,7 +131,7 @@ Hermes uses two authentication methods:
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (the REST API can still list, view and delete; the Web UI hides destination actions). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
+| `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (the REST API can still list, view and delete; the Web UI hides add/edit/test/init but keeps Delete). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
 
 See [Backup Guide](docs/backups.md) for destination setup (local and S3), the REST API and the Web UI.
 

@@ -458,8 +458,11 @@ func TestBackupWebDisabled(t *testing.T) {
 	if !strings.Contains(body, ">primary<") {
 		t.Fatal("existing destinations must stay listed when disabled")
 	}
-	if strings.Contains(body, "Create destination") || strings.Contains(body, "/test") {
-		t.Fatal("create form and action buttons must be hidden when disabled")
+	if strings.Contains(body, "Create destination") || strings.Contains(body, "/test") || strings.Contains(body, "/backups/1/edit") || strings.Contains(body, "/backups/1/init") {
+		t.Fatal("create form and key-requiring action buttons must be hidden when disabled")
+	}
+	if !strings.Contains(body, `action="/backups/1/delete"`) || !strings.Contains(body, ">Delete<") {
+		t.Fatal("delete form must be rendered when disabled")
 	}
 
 	csrf, getReq := backupWebCSRF(t, root, store, "/backups")
@@ -476,5 +479,15 @@ func TestBackupWebDisabled(t *testing.T) {
 	rr = backupWebPost(t, root, getReq, "/backups/1/delete", backupWebForm(csrf, nil))
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("disabled delete status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if loc := rr.Header().Get("Location"); !strings.Contains(loc, "notice=") {
+		t.Fatalf("disabled delete redirect=%q", loc)
+	}
+	left, err := db.ListBackupDestinations()
+	if err != nil {
+		t.Fatalf("list after delete: %v", err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("destination still present after disabled delete: %v", left)
 	}
 }
