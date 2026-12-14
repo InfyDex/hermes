@@ -18,6 +18,7 @@ Say goodbye to messy host-machine `crontab` files, and manage all your automated
 - **Overlap Prevention & Timeouts:** Prevent scripts from piling up by forcing single-threaded runs, or enforce hard time limits on hanging jobs.
 - **Micro Footprint:** A statically compiled Go binary running inside a ~15MB Alpine Docker container. Drops memory usage to virtually 0 at idle.
 - **Fleet (optional):** Connect multiple Hermes nodes to monitor each other's health, with web/Discord/email alerts on peer offline/online events. [Fleet Setup Guide](docs/fleet-setup.md)
+- **Backups (optional):** Store restic repository destinations (local or S3), test connectivity and initialise repositories from the UI or API. [Backup Guide](docs/backups.md)
 
 ---
 
@@ -73,6 +74,13 @@ services:
       # - HERMES_SMTP_USER=your-email@gmail.com
       # - HERMES_SMTP_PASS=your-app-password
       # - HERMES_SMTP_FROM=your-email@gmail.com
+
+      # Optional: Enable backups — seals backup destination secrets
+      # (generate with: openssl rand -base64 48). Losing it = re-enter all secrets.
+      # - HERMES_BACKUP_KEY=change-me-to-a-random-64-char-base64-string
+
+      # Optional: Delete execution log files older than N days (0 = keep forever)
+      # - HERMES_LOG_RETENTION_DAYS=30
 ```
 
 **2. Start the server:**
@@ -111,12 +119,21 @@ Hermes uses two authentication methods:
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `HERMES_DATA_DIR` | No | `/data` | Base dir for jobs.db, logs/ and scripts/. Must be an absolute path without spaces or special characters. |
+| `HERMES_LOG_RETENTION_DAYS` | No | `0` | Delete execution log files older than N days (`0` = keep forever). Sweeps at startup and every 24h; execution records are kept and only `job_<id>_<timestamp>.log` files directly in the logs dir are removed (logs of running executions are never deleted). |
 
 > **Volume mount:** mount the Docker volume at the same path as `HERMES_DATA_DIR` (e.g. `-v hermes-data:/srv/hermes` together with `HERMES_DATA_DIR=/srv/hermes`).
 >
 > **Moving data:** changing `HERMES_DATA_DIR` does not move existing data. Stop Hermes first, then copy `jobs.db` together with `jobs.db-wal` / `jobs.db-shm` if present (the DB runs in WAL mode), plus `logs/` and `scripts/`. Old executions store absolute log paths, so their logs won't show in the UI after a move.
 >
 > **Predefined job scripts:** back up `scripts/` first. In each predefined job, replace the editor contents with your script from `<new dir>/scripts/job_<id>_script.sh`, then save. The editor shows the DEFAULT script when the old path is gone, and saving that overwrites your copy; until re-saved, these jobs fail.
+
+### Backup environment variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (list/view/delete still work). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
+
+See [Backup Guide](docs/backups.md) for destination setup (local and S3), the REST API and the Web UI.
 
 ### Fleet environment variables
 
@@ -173,6 +190,7 @@ Hermes boasts a fully capable REST API to trigger jobs externally (from things l
 | POST | `/api/fleet/peers` | Add and handshake with a remote peer |
 | GET | `/api/jobs` | Dump list of all configured jobs |
 | GET | `/api/executions/{id}/logs` | Fetch the raw log stream |
+| GET/POST/PUT/DELETE | `/api/backups/destinations[/{id}]` | Manage restic backup destinations (+ `/test`, `/init`) — see [Backup Guide](docs/backups.md) |
 
 *All API endpoints require HTTP Basic Auth using your configured username and password. The web UI uses a separate session cookie obtained via the login page.*
 
@@ -188,6 +206,7 @@ cmd/server/          Main entry point
 internal/
   api/               REST API handlers
   auth/              Session + Basic Auth middleware
+  backup/            Restic destination management + secret sealing
   config/            Configuration loading
   database/          SQLite persistence layer
   executor/          Job execution engine
