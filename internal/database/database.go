@@ -264,14 +264,15 @@ func (db *DB) ListExecutions(jobID int64, limit int) ([]models.Execution, error)
 }
 
 // ListRunningExecutions returns every execution whose status is still
-// "running", including stale rows left behind by a crashed run. The
-// log retention sweep uses it to protect in-flight log files.
+// "running", including stale rows left behind by a crashed run and rows
+// whose job has since been deleted (JobName is left empty; foreign keys
+// are not enforced so executions outlive their job). The log retention
+// sweep uses it to protect in-flight log files.
 func (db *DB) ListRunningExecutions() ([]models.Execution, error) {
 	rows, err := db.conn.Query(`
-		SELECT e.id, e.job_id, j.name, e.start_time, e.end_time, e.exit_code,
-		       e.status, e.log_path, e.trigger_type
-		FROM executions e LEFT JOIN jobs j ON j.id = e.job_id
-		WHERE e.status = ? ORDER BY e.id`, models.ExecStatusRunning)
+		SELECT id, job_id, start_time, end_time, exit_code,
+		       status, log_path, trigger_type
+		FROM executions WHERE status = ? ORDER BY id`, models.ExecStatusRunning)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +281,7 @@ func (db *DB) ListRunningExecutions() ([]models.Execution, error) {
 	var execs []models.Execution
 	for rows.Next() {
 		var e models.Execution
-		if err := rows.Scan(&e.ID, &e.JobID, &e.JobName, &e.StartTime, &e.EndTime,
+		if err := rows.Scan(&e.ID, &e.JobID, &e.StartTime, &e.EndTime,
 			&e.ExitCode, &e.Status, &e.LogPath, &e.Trigger); err != nil {
 			return nil, err
 		}

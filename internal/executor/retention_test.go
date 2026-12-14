@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -137,4 +138,64 @@ func TestRunLogRetentionMissingLogsDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec.RunLogRetention(7)
+}
+
+// Huge day counts must not overflow the cutoff into the future and
+// delete recent logs (regression: time.Duration(days)*24h overflowed
+// for days >= 106752).
+func TestRunLogRetentionHugeDaysKeepsRecent(t *testing.T) {
+	exec, _, logsDir := newRetentionExecutor(t)
+	fresh := writeRetentionLog(t, logsDir, "job_1_20260101_000000.log", time.Hour)
+
+	for _, days := range []int{106752, 200000, math.MaxInt} {
+		exec.RunLogRetention(days)
+		if !retentionLogExists(t, fresh) {
+			t.Fatalf("days=%d must not delete a recent log", days)
+		}
+	}
+}
+
+// DeleteJob leaves execution rows behind (foreign keys are not
+// enforced). The running-execution lookup must not fail on those rows,
+// so the sweep keeps protecting the running log while still removing
+// other old logs.
+func TestRunLogRetentionSweepsAfterJobDeleted(t *testing.T) {
+	exec, db, logsDir := newRetentionExecutor(t)
+	job := &models.Job{
+		Name:       "doomed-job",
+		CronExpr:   "0 0 0 * * *",
+		RunnerType: models.RunnerTypeShell,
+		Command:    "echo",
+		EnvVars:    "{}",
+		Status:     models.JobStatusEnabled,
+	}
+	if err := db.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+
+	runningPath := writeRetentionLog(t, logsDir, "job_1_20260101_000000.log", 10*24*time.Hour)
+	orphanPath := writeRetentionLog(t, logsDir, "job_2_20260101_000000.log", 10*24*time.Hour)
+
+	run := &models.Execution{
+		JobID:     job.ID,
+		StartTime: time.Now().UTC().Add(-10 * 24 * time.Hour),
+		Status:    models.ExecStatusRunning,
+		LogPath:   runningPath,
+		Trigger:   "manual",
+	}
+	if err := db.CreateExecution(run); err != nil {
+		t.Fatalf("CreateExecution: %v", err)
+	}
+	if err := db.DeleteJob(job.ID); err != nil {
+		t.Fatalf("DeleteJob: %v", err)
+	}
+
+	exec.RunLogRetention(7)
+
+	if retentionLogExists(t, orphanPath) {
+		t.Fatal("sweep must still run after the job was deleted (old orphan log must be removed)")
+	}
+	if !retentionLogExists(t, runningPath) {
+		t.Fatal("running execution's log must stay protected")
+	}
 }

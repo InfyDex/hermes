@@ -12,6 +12,12 @@ import (
 // job_<id>_<YYYYMMDD_HHMMSS>.log directly inside the logs directory.
 var retentionFilePattern = regexp.MustCompile(`^job_\d+_\d{8}_\d{6}\.log$`)
 
+// maxRetentionDays clamps the retention window so that absurd values
+// (which would overflow a Duration-based cutoff) cannot flip the cutoff
+// into the future and delete everything. 100 years is effectively
+// "delete everything old" for any real deployment.
+const maxRetentionDays = 36500
+
 // RunLogRetention deletes execution log files older than days days,
 // measured by modification time. days <= 0 is a no-op (keep forever).
 //
@@ -26,7 +32,12 @@ func (e *Executor) RunLogRetention(days int) {
 	if days <= 0 {
 		return
 	}
-	cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	if days > maxRetentionDays {
+		days = maxRetentionDays
+	}
+	// AddDate avoids the int64-nanosecond overflow of
+	// time.Duration(days) * 24 * time.Hour for large day counts.
+	cutoff := time.Now().AddDate(0, 0, -days)
 
 	running, err := e.db.ListRunningExecutions()
 	if err != nil {

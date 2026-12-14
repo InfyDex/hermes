@@ -160,6 +160,19 @@ func TestListRunningExecutions(t *testing.T) {
 	if execs[0].ID != running.ID || execs[0].Status != models.ExecStatusRunning {
 		t.Fatalf("execs[0] = %+v, want running execution %d", execs[0], running.ID)
 	}
+
+	// Deleting the job leaves the execution row behind; the lookup must
+	// not fail on it (no join, no NULL job name scan).
+	if err := db.DeleteJob(job.ID); err != nil {
+		t.Fatalf("DeleteJob: %v", err)
+	}
+	execs, err = db.ListRunningExecutions()
+	if err != nil {
+		t.Fatalf("ListRunningExecutions after DeleteJob: %v", err)
+	}
+	if len(execs) != 1 || execs[0].ID != running.ID {
+		t.Fatalf("execs = %+v, want running execution %d", execs, running.ID)
+	}
 }
 
 func TestNotifications(t *testing.T) {
