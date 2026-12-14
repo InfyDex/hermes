@@ -25,7 +25,7 @@ and set it as `HERMES_BACKUP_KEY` (for Docker Compose: `HERMES_BACKUP_KEY=...` i
 
 ## Secrets and scheduled jobs
 
-Hermes strips its own secrets from the environment of every job it runs: `HERMES_SESSION_SECRET`, `HERMES_BACKUP_KEY`, `HERMES_PASSWORD`, `HERMES_SMTP_PASS` and `HERMES_DISCORD_WEBHOOK_URL` never reach a job process — not through inheritance and not through the job's own `env_vars` (the job's variables are merged in first, then the secrets are dropped from the combined environment). A scheduled shell job that runs restic therefore cannot pick up the backup key or repository passwords from its environment; the job script must provide the repository credentials itself (for example by reading a file that only the script can access).
+Hermes strips its own secrets from the environment of every job it runs: `HERMES_SESSION_SECRET`, `HERMES_BACKUP_KEY`, `HERMES_PASSWORD`, `HERMES_SMTP_PASS` and `HERMES_DISCORD_WEBHOOK_URL` never reach a job process — not through inheritance and not through the job's own `env_vars` (the job's variables are merged in first, then the secrets are dropped from the combined environment). A scheduled shell job that runs restic therefore cannot pick up the backup key or repository passwords from its environment; the job script must provide the repository credentials itself (for example by reading a file readable by the Hermes server user (any job can read it)).
 
 Jobs run as the same user as the Hermes server, so in principle a job could read the server process' environment through `/proc/<server pid>/environ`. **Only trusted people should be able to create and edit jobs.**
 
