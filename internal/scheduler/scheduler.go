@@ -1,9 +1,7 @@
 package scheduler
 
 import (
-	"errors"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -14,14 +12,11 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
-var cronParser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
-
+// ValidateCron reports whether expr is a valid schedule expression.
+// The implementation lives in models so the database store can reuse
+// it without an import cycle.
 func ValidateCron(expr string) error {
-	if (strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=")) && !strings.Contains(expr, " ") {
-		return errors.New("invalid timezone prefix: expected \"TZ=<zone> <spec>\"")
-	}
-	_, err := cronParser.Parse(expr)
-	return err
+	return models.ValidateCron(expr)
 }
 
 type Scheduler struct {
@@ -34,7 +29,7 @@ type Scheduler struct {
 }
 
 func New(db *database.DB, exec *executor.Executor) *Scheduler {
-	c := cron.New(cron.WithParser(cronParser), cron.WithChain(cron.Recover(cron.DefaultLogger)))
+	c := cron.New(cron.WithParser(models.CronParser), cron.WithChain(cron.Recover(cron.DefaultLogger)))
 	return &Scheduler{
 		cron:     c,
 		db:       db,
