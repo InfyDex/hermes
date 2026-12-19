@@ -1,12 +1,29 @@
 package database_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/models"
 	"github.com/hermes-scheduler/hermes/internal/testutil"
 )
+
+// seedPlanDestination creates a backup destination row and returns
+// its id; plans may only reference existing destinations.
+func seedPlanDestination(t *testing.T, db *database.DB) int64 {
+	t.Helper()
+	d := &models.BackupDestination{
+		Name:     "seed-dest",
+		Type:     "local",
+		Location: t.TempDir(),
+	}
+	if err := db.CreateBackupDestination(d); err != nil {
+		t.Fatalf("seed destination: %v", err)
+	}
+	return d.ID
+}
 
 func validBackupPlanRow() *models.BackupPlan {
 	return &models.BackupPlan{
@@ -29,6 +46,7 @@ func TestBackupPlanCRUD(t *testing.T) {
 	db := testutil.TestDB(t)
 
 	p := validBackupPlanRow()
+	p.DestinationID = seedPlanDestination(t, db)
 	if err := db.CreateBackupPlan(p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -46,7 +64,7 @@ func TestBackupPlanCRUD(t *testing.T) {
 	if got == nil {
 		t.Fatal("Get returned nil")
 	}
-	if got.Name != "nightly" || got.DestinationID != 7 || got.CronExpr != "0 30 2 * * *" || !got.Enabled {
+	if got.Name != "nightly" || got.DestinationID != p.DestinationID || got.CronExpr != "0 30 2 * * *" || !got.Enabled {
 		t.Fatalf("got = %+v", got)
 	}
 	if len(got.Sources) != 2 || got.Sources[0] != "/srv/data" || got.Sources[1] != "/etc" {
@@ -127,16 +145,37 @@ func TestBackupPlanCRUD(t *testing.T) {
 		t.Fatal("expected error deleting a missing plan")
 	}
 
-	// UNIQUE name rejects duplicates.
+	// UNIQUE name rejects duplicates with a typed error.
 	other := validBackupPlanRow()
 	other.Name = "weekly"
+	other.DestinationID = p.DestinationID
 	if err := db.CreateBackupPlan(other); err != nil {
 		t.Fatalf("Create other: %v", err)
 	}
 	dup := validBackupPlanRow()
 	dup.Name = "weekly"
-	if err := db.CreateBackupPlan(dup); err == nil {
-		t.Fatal("expected error for duplicate name")
+	dup.DestinationID = p.DestinationID
+	if err := db.CreateBackupPlan(dup); !errors.Is(err, database.ErrDuplicateName) {
+		t.Fatalf("duplicate create = %v, want ErrDuplicateName", err)
+	}
+
+	// Renaming onto an existing name is rejected the same way.
+	fresh := validBackupPlanRow()
+	fresh.DestinationID = p.DestinationID
+	if err := db.CreateBackupPlan(fresh); err != nil {
+		t.Fatalf("Create fresh: %v", err)
+	}
+	fresh.Name = "weekly"
+	if err := db.UpdateBackupPlan(fresh); !errors.Is(err, database.ErrDuplicateName) {
+		t.Fatalf("duplicate rename = %v, want ErrDuplicateName", err)
+	}
+
+	// Updating a missing plan id reports ErrPlanNotFound.
+	ghost := validBackupPlanRow()
+	ghost.ID = 9999
+	ghost.DestinationID = p.DestinationID
+	if err := db.UpdateBackupPlan(ghost); !errors.Is(err, database.ErrPlanNotFound) {
+		t.Fatalf("update missing = %v, want ErrPlanNotFound", err)
 	}
 }
 
@@ -169,6 +208,7 @@ func TestBackupPlanStoreRejectsInvalid(t *testing.T) {
 	}
 
 	p := validBackupPlanRow()
+	p.DestinationID = seedPlanDestination(t, db)
 	if err := db.CreateBackupPlan(p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -182,6 +222,67 @@ func TestBackupPlanStoreRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestBackupPlanRequiresExistingDestination(t *testing.T) {
+	db := testutil.TestDB(t)
+
+	// Creating with a nonexistent destination is rejected.
+	p := validBackupPlanRow()
+	p.DestinationID = 4242
+	if err := db.CreateBackupPlan(p); !errors.Is(err, database.ErrDestinationNotFound) {
+		t.Fatalf("create with missing destination = %v, want ErrDestinationNotFound", err)
+	}
+
+	destID := seedPlanDestination(t, db)
+	q := validBackupPlanRow()
+	q.Name = "second"
+	q.DestinationID = destID
+	if err := db.CreateBackupPlan(q); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// Repointing at a nonexistent destination is rejected.
+	q.DestinationID = 4243
+	if err := db.UpdateBackupPlan(q); !errors.Is(err, database.ErrDestinationNotFound) {
+		t.Fatalf("update with missing destination = %v, want ErrDestinationNotFound", err)
+	}
+	stored, err := db.GetBackupPlan(q.ID)
+	if err != nil || stored == nil || stored.DestinationID != destID {
+		t.Fatalf("stored after rejected repoint = %+v (err %v)", stored, err)
+	}
+}
+
+func TestDeleteBackupDestinationInUse(t *testing.T) {
+	db := testutil.TestDB(t)
+
+	destID := seedPlanDestination(t, db)
+	p := validBackupPlanRow()
+	p.DestinationID = destID
+	if err := db.CreateBackupPlan(p); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// The destination cannot be deleted while a plan references it.
+	if err := db.DeleteBackupDestination(destID); !errors.Is(err, database.ErrDestinationInUse) {
+		t.Fatalf("delete in-use destination = %v, want ErrDestinationInUse", err)
+	}
+	if _, err := db.GetBackupDestination(destID); err != nil {
+		t.Fatalf("Get destination: %v", err)
+	}
+
+	// After the plan is gone the destination deletes normally.
+	if err := db.DeleteBackupPlan(p.ID); err != nil {
+		t.Fatalf("DeleteBackupPlan: %v", err)
+	}
+	if err := db.DeleteBackupDestination(destID); err != nil {
+		t.Fatalf("DeleteBackupDestination after plan removal: %v", err)
+	}
+
+	// A missing destination still reports not found.
+	if err := db.DeleteBackupDestination(destID); !errors.Is(err, database.ErrDestinationNotFound) {
+		t.Fatalf("delete missing destination = %v, want ErrDestinationNotFound", err)
+	}
+}
+
 func TestListBackupPlansOrderedByName(t *testing.T) {
 	db := testutil.TestDB(t)
 
@@ -190,9 +291,11 @@ func TestListBackupPlansOrderedByName(t *testing.T) {
 		t.Fatalf("empty list = (%v, %v), want (nil/empty, nil)", empty, err)
 	}
 
+	destID := seedPlanDestination(t, db)
 	for _, name := range []string{"zeta", "alpha", "mid"} {
 		p := validBackupPlanRow()
 		p.Name = name
+		p.DestinationID = destID
 		if err := db.CreateBackupPlan(p); err != nil {
 			t.Fatalf("Create %s: %v", name, err)
 		}

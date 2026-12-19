@@ -41,9 +41,15 @@ type BackupPlan struct {
 
 // Validate checks a plan before it is stored: the name must be
 // non-empty, there must be at least one source and every source must
-// be an absolute path, the schedule must be a valid six-field cron
-// expression, a time window must have both bounds or neither, and all
-// numbers must be non-negative.
+// be an absolute path, exclude and exclude-preset entries must not be
+// blank, the schedule must be a valid six-field cron expression, a
+// time window must have both bounds or neither and each bound must be
+// HH:MM, and all numbers must be non-negative.
+//
+// The cron expression is required: every plan is scheduled and
+// manual-only runs are not modelled by this table (they would be a
+// separate run-now feature), so an empty cron_expr is rejected even
+// though the column defaults to ”.
 func (p *BackupPlan) Validate() error {
 	if strings.TrimSpace(p.Name) == "" {
 		return errors.New("backup plan: name is required")
@@ -56,11 +62,31 @@ func (p *BackupPlan) Validate() error {
 			return fmt.Errorf("backup plan: source %q is not an absolute path", source)
 		}
 	}
+	for _, exclude := range p.Excludes {
+		if strings.TrimSpace(exclude) == "" {
+			return errors.New("backup plan: exclude entries must not be blank")
+		}
+	}
+	for _, preset := range p.ExcludePresets {
+		if strings.TrimSpace(preset) == "" {
+			return errors.New("backup plan: exclude preset entries must not be blank")
+		}
+	}
 	if err := ValidateCron(p.CronExpr); err != nil {
 		return fmt.Errorf("backup plan: invalid cron expression: %w", err)
 	}
 	if (p.WindowStart == "") != (p.WindowEnd == "") {
 		return errors.New("backup plan: window_start and window_end must be set together")
+	}
+	if p.WindowStart != "" {
+		if _, err := time.Parse("15:04", p.WindowStart); err != nil {
+			return fmt.Errorf("backup plan: window_start %q is not HH:MM", p.WindowStart)
+		}
+	}
+	if p.WindowEnd != "" {
+		if _, err := time.Parse("15:04", p.WindowEnd); err != nil {
+			return fmt.Errorf("backup plan: window_end %q is not HH:MM", p.WindowEnd)
+		}
 	}
 	if p.BandwidthUpKbps < 0 || p.BandwidthDownKbps < 0 {
 		return errors.New("backup plan: bandwidth limits must not be negative")

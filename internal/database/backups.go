@@ -96,7 +96,19 @@ func (db *DB) UpdateBackupDestination(d *models.BackupDestination) error {
 	return err
 }
 
+// DeleteBackupDestination removes a destination. It refuses with
+// ErrDestinationInUse while backup plans still reference it: the
+// FOREIGN KEY clause is not enforced (the DSN does not turn foreign
+// keys on), so deleting blindly would orphan those plans.
 func (db *DB) DeleteBackupDestination(id int64) error {
+	var plans int
+	err := db.conn.QueryRow(`SELECT COUNT(*) FROM backup_plans WHERE destination_id = ?`, id).Scan(&plans)
+	if err != nil {
+		return fmt.Errorf("count backup plans: %w", err)
+	}
+	if plans > 0 {
+		return fmt.Errorf("%w: destination %d is used by %d backup plan(s)", ErrDestinationInUse, id, plans)
+	}
 	result, err := db.conn.Exec(`DELETE FROM backup_destinations WHERE id = ?`, id)
 	if err != nil {
 		return err
@@ -106,7 +118,7 @@ func (db *DB) DeleteBackupDestination(id int64) error {
 		return err
 	}
 	if n == 0 {
-		return fmt.Errorf("backup destination not found")
+		return fmt.Errorf("%w: %d", ErrDestinationNotFound, id)
 	}
 	return nil
 }

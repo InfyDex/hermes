@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
@@ -35,10 +36,14 @@ func (db *DB) migrateBackupPlans() error {
 	return err
 }
 
-// CreateBackupPlan validates the plan, stores a new row and sets ID,
-// CreatedAt and UpdatedAt on p.
+// CreateBackupPlan validates the plan, checks that its destination
+// exists, stores a new row and sets ID, CreatedAt and UpdatedAt on p.
+// A name that collides with an existing plan yields ErrDuplicateName.
 func (db *DB) CreateBackupPlan(p *models.BackupPlan) error {
 	if err := p.Validate(); err != nil {
+		return err
+	}
+	if err := db.checkPlanDestination(p.DestinationID); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
@@ -71,16 +76,24 @@ func (db *DB) CreateBackupPlan(p *models.BackupPlan) error {
 		p.CronExpr, p.Enabled, p.BandwidthUpKbps, p.BandwidthDownKbps,
 		p.WindowStart, p.WindowEnd, retention, p.CreatedAt, p.UpdatedAt)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: %q", ErrDuplicateName, p.Name)
+		}
 		return err
 	}
 	p.ID, err = result.LastInsertId()
 	return err
 }
 
-// UpdateBackupPlan validates the plan, stores the updated row and
-// bumps UpdatedAt.
+// UpdateBackupPlan validates the plan, checks that its destination
+// exists and the plan itself does, stores the updated row and bumps
+// UpdatedAt. A name that collides with another plan yields
+// ErrDuplicateName; a missing plan id yields ErrPlanNotFound.
 func (db *DB) UpdateBackupPlan(p *models.BackupPlan) error {
 	if err := p.Validate(); err != nil {
+		return err
+	}
+	if err := db.checkPlanDestination(p.DestinationID); err != nil {
 		return err
 	}
 	p.UpdatedAt = time.Now().UTC()
@@ -100,7 +113,7 @@ func (db *DB) UpdateBackupPlan(p *models.BackupPlan) error {
 	if err != nil {
 		return fmt.Errorf("encode backup plan retention: %w", err)
 	}
-	_, err = db.conn.Exec(`
+	result, err := db.conn.Exec(`
 		UPDATE backup_plans SET name=?, destination_id=?, sources=?, excludes=?, exclude_presets=?,
 		    cron_expr=?, enabled=?, bandwidth_up_kbps=?, bandwidth_down_kbps=?,
 		    window_start=?, window_end=?, retention=?, updated_at=?
@@ -108,7 +121,42 @@ func (db *DB) UpdateBackupPlan(p *models.BackupPlan) error {
 		p.Name, p.DestinationID, sources, excludes, presets,
 		p.CronExpr, p.Enabled, p.BandwidthUpKbps, p.BandwidthDownKbps,
 		p.WindowStart, p.WindowEnd, retention, p.UpdatedAt, p.ID)
-	return err
+	if err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: %q", ErrDuplicateName, p.Name)
+		}
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %d", ErrPlanNotFound, p.ID)
+	}
+	return nil
+}
+
+// checkPlanDestination reports ErrDestinationNotFound when no backup
+// destination with the given id exists. The FOREIGN KEY clause on
+// backup_plans.destination_id is not enforced (the DSN does not turn
+// foreign keys on), so the store checks the reference itself.
+func (db *DB) checkPlanDestination(id int64) error {
+	var n int
+	err := db.conn.QueryRow(`SELECT COUNT(*) FROM backup_destinations WHERE id = ?`, id).Scan(&n)
+	if err != nil {
+		return fmt.Errorf("check backup destination: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %d", ErrDestinationNotFound, id)
+	}
+	return nil
+}
+
+// isUniqueViolation reports whether err is a SQLite UNIQUE constraint
+// failure.
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
 func (db *DB) GetBackupPlan(id int64) (*models.BackupPlan, error) {
@@ -159,7 +207,7 @@ func (db *DB) DeleteBackupPlan(id int64) error {
 		return err
 	}
 	if n == 0 {
-		return fmt.Errorf("backup plan not found")
+		return fmt.Errorf("%w: %d", ErrPlanNotFound, id)
 	}
 	return nil
 }
