@@ -163,13 +163,14 @@ func (r Restic) run(ctx context.Context, repo Repo, args ...string) ([]byte, []b
 
 // Backup runs `restic backup` with the given arguments — which must
 // carry the sources plus any --exclude and --limit flags — and returns
-// its stdout. Callers pass --json and parse the summary themselves.
-// Failures are reported with the repository secrets scrubbed, matching
-// Init and Test.
-func (r Restic) Backup(ctx context.Context, repo Repo, args ...string) ([]byte, error) {
+// its stdout and stderr. Callers pass --json and parse the summary
+// themselves; stderr carries restic's progress and is worth logging
+// (scrubbed). Failures are reported with the repository secrets
+// scrubbed, matching Init and Test.
+func (r Restic) Backup(ctx context.Context, repo Repo, args ...string) ([]byte, []byte, error) {
 	stdout, stderr, err := r.run(ctx, repo, args...)
 	if err == nil {
-		return stdout, nil
+		return stdout, stderr, nil
 	}
 	msg := strings.TrimSpace(string(stderr))
 	if msg == "" {
@@ -177,9 +178,9 @@ func (r Restic) Backup(ctx context.Context, repo Repo, args ...string) ([]byte, 
 	}
 	msg = scrubSecrets(msg, repo)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, fmt.Errorf("restic backup: %w: %s", ctxErr, msg)
+		return stdout, stderr, fmt.Errorf("restic backup: %w: %s", ctxErr, msg)
 	}
-	return nil, fmt.Errorf("restic backup: %s", msg)
+	return stdout, stderr, fmt.Errorf("restic backup: %s", msg)
 }
 
 // Init initialises a new restic repository. If the context expires

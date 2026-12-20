@@ -215,11 +215,16 @@ func (DockerPreStepRunner) Run(ctx context.Context, argv []string, outFile strin
 	return nil
 }
 
+// stagingDirPrefix is the name prefix of every per-run staging
+// directory. SweepStaleStaging uses it to tell crash leftovers from
+// anything else that may sit in the staging base.
+const stagingDirPrefix = "plan-"
+
 // StagingDirFor returns the per-run staging directory path for a
 // plan: <base>/plan-<id>-<unixnano>. It does not create the directory.
 // The nanosecond timestamp makes the path unique per run.
 func StagingDirFor(base string, planID int64, runAt time.Time) string {
-	return filepath.Join(base, fmt.Sprintf("plan-%d-%d", planID, runAt.UnixNano()))
+	return filepath.Join(base, fmt.Sprintf("%s%d-%d", stagingDirPrefix, planID, runAt.UnixNano()))
 }
 
 // Cleanup removes a staging directory and everything in it. An empty
@@ -274,10 +279,9 @@ func checkStagingOutputFile(name string) error {
 // the whole run's budget; Runner executes the commands and defaults to
 // DockerPreStepRunner when nil.
 //
-// TODO: staging directories left behind by a crash (the process died
-// before Cleanup ran) are not swept here; the backup run orchestrator
-// (P2.4) should remove stale plan-* directories from the staging base
-// at startup.
+// Staging directories left behind by a crash (the process died before
+// Cleanup ran) are swept at startup by SweepStaleStaging, which the
+// backup run orchestrator calls once before any run can start.
 type PreStepExecutor struct {
 	StagingBase string
 	Timeout     time.Duration

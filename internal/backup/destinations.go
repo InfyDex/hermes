@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/database"
@@ -57,7 +58,9 @@ type DestinationInput struct {
 // Service manages backup destinations: validation, secret sealing and
 // repository connectivity. A nil Sealer means backups are disabled:
 // Create, Update, Test and Init return ErrBackupsDisabled while Get,
-// List and Delete keep working.
+// List and Delete keep working. RunPlan additionally needs the run
+// directories and pre-step executor set (see NewServiceWithRuns);
+// without them it returns ErrRunNotConfigured.
 type Service struct {
 	db     *database.DB
 	sealer *Sealer
@@ -65,12 +68,23 @@ type Service struct {
 	// TestTimeout bounds Test and Init when the caller's context has
 	// no deadline. Zero or negative means DefaultTestTimeout.
 	TestTimeout time.Duration
+
+	// Backup-run support (RunPlan). stagingBase is the base directory
+	// for the per-run staging directories and logsDir is where run log
+	// files are written; both live under the data directory. preSteps
+	// runs a plan's pre-steps. runMu guards runLocks, which marks the
+	// plans that currently have a run in progress.
+	stagingBase string
+	logsDir     string
+	preSteps    PreStepExecutor
+	runMu       sync.Mutex
+	runLocks    map[int64]bool
 }
 
 // NewService returns a Service. sealer may be nil (backups disabled);
 // restic.Bin defaults to "restic" when empty.
 func NewService(db *database.DB, sealer *Sealer, restic Restic) *Service {
-	return &Service{db: db, sealer: sealer, restic: restic}
+	return &Service{db: db, sealer: sealer, restic: restic, runLocks: make(map[int64]bool)}
 }
 
 // Enabled reports whether a backup key is configured. When it is
