@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -113,19 +112,21 @@ func main() {
 			log.Fatalf("Failed to initialize backup sealer: %v", err)
 		}
 	}
-	// Sweep the staging directories a crashed run left behind, before
-	// any backup run can start and need one of them.
+	// Fail the backup runs a crashed process left marked "running",
+	// then sweep the staging directories those runs left behind, before
+	// any new run can start.
+	if marked, err := db.MarkStaleRunningFailed(); err != nil {
+		log.Printf("Warning: failed to mark stale backup runs: %v", err)
+	} else if marked > 0 {
+		log.Printf("Marked %d stale backup runs as failed", marked)
+	}
 	if removed, sweepErr := backup.SweepStaleStaging(cfg.Backup.StagingDir); sweepErr != nil {
 		log.Printf("Warning: failed to sweep stale backup staging directories: %v", sweepErr)
 	} else if removed > 0 {
 		log.Printf("Removed %d stale backup staging directories", removed)
 	}
-	// restic's on-disk cache lives under the data directory rather than
-	// wherever HOME or XDG_CACHE_HOME happens to point in the server's
-	// environment.
-	resticCacheDir := filepath.Join(filepath.Dir(cfg.Database.Path), "restic-cache")
 	backupService := backup.NewServiceWithRuns(db, backupSealer,
-		backup.Restic{CacheDir: resticCacheDir},
+		backup.Restic{CacheDir: cfg.Backup.CacheDir},
 		cfg.Backup.StagingDir, cfg.Logs.Directory,
 		backup.PreStepExecutor{StagingBase: cfg.Backup.StagingDir})
 

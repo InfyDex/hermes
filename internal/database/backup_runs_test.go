@@ -34,9 +34,14 @@ func seedBackupRunPlan(t *testing.T, db *database.DB, name string) int64 {
 
 func newRunningBackupRun(t *testing.T, db *database.DB, planID int64) *models.BackupRun {
 	t.Helper()
+	return newRunningBackupRunAt(t, db, planID, time.Now().UTC())
+}
+
+func newRunningBackupRunAt(t *testing.T, db *database.DB, planID int64, started time.Time) *models.BackupRun {
+	t.Helper()
 	r := &models.BackupRun{
 		PlanID:    planID,
-		StartedAt: time.Now().UTC(),
+		StartedAt: started,
 		Status:    models.BackupRunStatusRunning,
 		LogPath:   "/data/logs/backup_1_20260101_000000.log",
 	}
@@ -47,6 +52,68 @@ func newRunningBackupRun(t *testing.T, db *database.DB, planID int64) *models.Ba
 		t.Fatal("expected CreateBackupRun to set the ID")
 	}
 	return r
+}
+
+func TestMarkStaleRunningFailed(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+
+	// Two runs whose process died before finishing them, one of them an
+	// hour ago, plus one run that finished normally.
+	stale := newRunningBackupRunAt(t, db, planID, time.Now().UTC().Add(-time.Hour))
+	newRunningBackupRun(t, db, planID)
+	finished := newRunningBackupRun(t, db, planID)
+	finished.Status = models.BackupRunStatusOK
+	finished.FinishedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+	if err := db.UpdateBackupRun(finished); err != nil {
+		t.Fatalf("UpdateBackupRun: %v", err)
+	}
+
+	marked, err := db.MarkStaleRunningFailed()
+	if err != nil {
+		t.Fatalf("MarkStaleRunningFailed: %v", err)
+	}
+	if marked != 2 {
+		t.Errorf("marked = %d, want 2", marked)
+	}
+
+	got, err := db.GetBackupRun(stale.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got.Status != models.BackupRunStatusFailed {
+		t.Errorf("status = %q, want failed", got.Status)
+	}
+	if !got.FinishedAt.Valid {
+		t.Error("finished_at not set for the stale run")
+	}
+	if got.Error == "" {
+		t.Error("error not recorded for the stale run")
+	}
+	if got.DurationS < 3500 || got.DurationS > 3700 {
+		t.Errorf("duration_s = %v, want about 3600 (the time since the run started)", got.DurationS)
+	}
+
+	unchanged, err := db.GetBackupRun(finished.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if unchanged.Status != models.BackupRunStatusOK {
+		t.Errorf("finished run status = %q, want ok", unchanged.Status)
+	}
+
+	again, err := db.MarkStaleRunningFailed()
+	if err != nil {
+		t.Fatalf("MarkStaleRunningFailed: %v", err)
+	}
+	if again != 0 {
+		t.Errorf("second call marked %d, want 0", again)
+	}
+	if n, err := db.CountRunningBackupRuns(planID); err != nil {
+		t.Fatalf("CountRunningBackupRuns: %v", err)
+	} else if n != 0 {
+		t.Errorf("running rows = %d, want 0", n)
+	}
 }
 
 func TestBackupRunCreateAndGet(t *testing.T) {

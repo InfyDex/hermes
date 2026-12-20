@@ -36,6 +36,12 @@ type BackupConfig struct {
 	// "backup-staging" subdirectory of the data directory.
 	// Override with HERMES_BACKUP_STAGING_DIR.
 	StagingDir string
+	// CacheDir is where restic keeps its on-disk cache, so a backup run
+	// does not depend on HOME or XDG_CACHE_HOME being set and writable
+	// in the server's environment. Defaults to a "backup-cache"
+	// subdirectory of the data directory. Override with
+	// HERMES_BACKUP_CACHE_DIR.
+	CacheDir string
 }
 
 type FleetConfig struct {
@@ -97,7 +103,10 @@ func newConfig(dataDir string) *Config {
 		Database: DatabaseConfig{Path: filepath.Join(dataDir, "jobs.db")},
 		Logs:     LogsConfig{Directory: filepath.Join(dataDir, "logs")},
 		Scripts:  ScriptsConfig{Directory: filepath.Join(dataDir, "scripts")},
-		Backup:   BackupConfig{StagingDir: filepath.Join(dataDir, "backup-staging")},
+		Backup: BackupConfig{
+			StagingDir: filepath.Join(dataDir, "backup-staging"),
+			CacheDir:   filepath.Join(dataDir, "backup-cache"),
+		},
 	}
 }
 
@@ -116,6 +125,7 @@ func Load() (*Config, error) {
 		cfg.Logs.Directory = filepath.Join(absDataDir, "logs")
 		cfg.Scripts.Directory = filepath.Join(absDataDir, "scripts")
 		cfg.Backup.StagingDir = filepath.Join(absDataDir, "backup-staging")
+		cfg.Backup.CacheDir = filepath.Join(absDataDir, "backup-cache")
 	}
 
 	if envPort := os.Getenv("HERMES_PORT"); envPort != "" {
@@ -166,6 +176,14 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("HERMES_BACKUP_STAGING_DIR must be an absolute path")
 		}
 		cfg.Backup.StagingDir = filepath.Clean(envStaging)
+	}
+	// HERMES_BACKUP_CACHE_DIR is optional: where restic keeps its
+	// on-disk cache. It must be absolute.
+	if envCache := os.Getenv("HERMES_BACKUP_CACHE_DIR"); envCache != "" {
+		if !filepath.IsAbs(envCache) {
+			return nil, fmt.Errorf("HERMES_BACKUP_CACHE_DIR must be an absolute path")
+		}
+		cfg.Backup.CacheDir = filepath.Clean(envCache)
 	}
 	if envDomain := os.Getenv("HERMES_DOMAIN_URL"); envDomain != "" {
 		cfg.Server.DomainURL = envDomain

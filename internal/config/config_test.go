@@ -284,6 +284,71 @@ func TestLoadBackupStagingDirRelativeRejected(t *testing.T) {
 	}
 }
 
+func TestLoadBackupCacheDirDefault(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	if prev, ok := os.LookupEnv("HERMES_BACKUP_CACHE_DIR"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_BACKUP_CACHE_DIR", prev) })
+		os.Unsetenv("HERMES_BACKUP_CACHE_DIR")
+	}
+	if prev, ok := os.LookupEnv("HERMES_DATA_DIR"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_DATA_DIR", prev) })
+		os.Unsetenv("HERMES_DATA_DIR")
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Backup.CacheDir != "/data/backup-cache" {
+		t.Fatalf("Backup.CacheDir = %q, want /data/backup-cache", cfg.Backup.CacheDir)
+	}
+}
+
+func TestLoadBackupCacheDirFollowsDataDir(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	if prev, ok := os.LookupEnv("HERMES_BACKUP_CACHE_DIR"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_BACKUP_CACHE_DIR", prev) })
+		os.Unsetenv("HERMES_BACKUP_CACHE_DIR")
+	}
+	dataDir := t.TempDir()
+	t.Setenv("HERMES_DATA_DIR", dataDir)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := filepath.Join(dataDir, "backup-cache"); cfg.Backup.CacheDir != want {
+		t.Fatalf("Backup.CacheDir = %q, want %q", cfg.Backup.CacheDir, want)
+	}
+}
+
+func TestLoadBackupCacheDirOverride(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	cache := filepath.Join(t.TempDir(), "restic-cache")
+	t.Setenv("HERMES_BACKUP_CACHE_DIR", cache)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Backup.CacheDir != cache {
+		t.Fatalf("Backup.CacheDir = %q, want %q", cfg.Backup.CacheDir, cache)
+	}
+}
+
+func TestLoadBackupCacheDirRelativeRejected(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	t.Setenv("HERMES_BACKUP_CACHE_DIR", "relative-cache")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("expected error for relative HERMES_BACKUP_CACHE_DIR")
+	}
+}
+
 func TestLoadLogRetentionDaysDefault(t *testing.T) {
 	cleanup := testutil.SetTestEnv(t)
 	defer cleanup()

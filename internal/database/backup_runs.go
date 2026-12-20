@@ -3,6 +3,7 @@ package database
 import (
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
@@ -119,7 +120,56 @@ func (db *DB) CountRunningBackupRuns(planID int64) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("count running backup runs: %w", err)
 	}
-	return n, nil
+	return n, err
+}
+
+// staleRunErrorMessage is what a run left behind by a crash is
+// recorded with.
+const staleRunErrorMessage = "run left running by a crash; marked failed at startup"
+
+// MarkStaleRunningFailed fails every run still marked "running".
+// Such a row can only come from a run whose process died before it
+// could finish, so the caller marks them at startup, before any new run
+// starts. Their finish time is now and their duration the time since
+// they started, which overstates how long the work really ran; the
+// alternative is no finish time at all. It returns how many rows were
+// marked.
+func (db *DB) MarkStaleRunningFailed() (int, error) {
+	rows, err := db.conn.Query(`SELECT id, started_at FROM backup_runs WHERE status = ?`,
+		models.BackupRunStatusRunning)
+	if err != nil {
+		return 0, fmt.Errorf("select stale backup runs: %w", err)
+	}
+	var ids []int64
+	var starts []time.Time
+	for rows.Next() {
+		var id int64
+		var started time.Time
+		if err := rows.Scan(&id, &started); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan stale backup run: %w", err)
+		}
+		ids = append(ids, id)
+		starts = append(starts, started)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("select stale backup runs: %w", err)
+	}
+	rows.Close()
+
+	now := time.Now().UTC()
+	marked := 0
+	for i, id := range ids {
+		_, err := db.conn.Exec(`
+			UPDATE backup_runs SET status=?, finished_at=?, duration_s=?, error=? WHERE id=?`,
+			models.BackupRunStatusFailed, now, now.Sub(starts[i]).Seconds(), staleRunErrorMessage, id)
+		if err != nil {
+			return marked, fmt.Errorf("fail stale backup run %d: %w", id, err)
+		}
+		marked++
+	}
+	return marked, nil
 }
 
 type backupRunScanner interface {
