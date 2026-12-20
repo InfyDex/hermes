@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func newRunningBackupRunAt(t *testing.T, db *database.DB, planID int64, started 
 		PlanID:    planID,
 		StartedAt: started,
 		Status:    models.BackupRunStatusRunning,
-		LogPath:   "/data/logs/backup_1_20260101_000000.log",
+		LogPath:   "/data/logs/backup-1-1.log",
 	}
 	if err := db.CreateBackupRun(r); err != nil {
 		t.Fatalf("CreateBackupRun: %v", err)
@@ -160,6 +161,39 @@ func TestBackupRunGetMissing(t *testing.T) {
 	}
 }
 
+func TestBackupRunSetLogPath(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	// A run is created before its log exists, because the log is named
+	// after the row id.
+	r := &models.BackupRun{
+		PlanID:    planID,
+		StartedAt: time.Now().UTC(),
+		Status:    models.BackupRunStatusRunning,
+	}
+	if err := db.CreateBackupRun(r); err != nil {
+		t.Fatalf("CreateBackupRun: %v", err)
+	}
+	if r.LogPath != "" {
+		t.Errorf("log_path = %q, want empty before the log is created", r.LogPath)
+	}
+
+	path := fmt.Sprintf("/data/logs/backup-%d-%d.log", planID, r.ID)
+	if err := db.SetBackupRunLogPath(r.ID, path); err != nil {
+		t.Fatalf("SetBackupRunLogPath: %v", err)
+	}
+	got, err := db.GetBackupRun(r.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got.LogPath != path {
+		t.Errorf("log_path = %q, want %q", got.LogPath, path)
+	}
+	if got.Status != models.BackupRunStatusRunning || got.FinishedAt.Valid {
+		t.Errorf("run = %+v, want it still running and unfinished", got)
+	}
+}
+
 func TestBackupRunUpdate(t *testing.T) {
 	db := testutil.TestDB(t)
 	planID := seedBackupRunPlan(t, db, "nightly")
@@ -174,7 +208,7 @@ func TestBackupRunUpdate(t *testing.T) {
 	r.BytesAdded = 1024
 	r.BytesTotal = 204800
 	r.DurationS = 12.5
-	r.LogPath = "/data/logs/backup_1_20260101_000001.log"
+	r.LogPath = "/data/logs/backup-1-2.log"
 	if err := db.UpdateBackupRun(r); err != nil {
 		t.Fatalf("UpdateBackupRun: %v", err)
 	}

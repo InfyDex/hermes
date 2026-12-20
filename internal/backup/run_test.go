@@ -222,9 +222,9 @@ func TestRunPlanSuccess(t *testing.T) {
 	if filepath.Dir(run.LogPath) != f.logs {
 		t.Errorf("log path %q is not under %q", run.LogPath, f.logs)
 	}
-	if base := filepath.Base(run.LogPath); !strings.HasPrefix(base, fmt.Sprintf("backup_%d_", plan.ID)) ||
-		!strings.HasSuffix(base, ".log") {
-		t.Errorf("log name %q does not follow backup_<plan>_<timestamp>.log", base)
+	wantName := fmt.Sprintf("backup-%d-%d.log", plan.ID, run.ID)
+	if base := filepath.Base(run.LogPath); base != wantName {
+		t.Errorf("log name = %q, want %q", base, wantName)
 	}
 	logText := readFileOrFatal(t, run.LogPath)
 	for _, want := range []string{"run ok", "snapshot ab12cd34", "restic backup", "--json",
@@ -367,7 +367,8 @@ func TestRunPlanResticFailureScrubsSecrets(t *testing.T) {
 	}
 
 	// The guard is released, so the plan can run again. Both runs land
-	// in the same second, which must not make them share a log file.
+	// in the same second; each names its log after its own row id, so
+	// the two runs still get separate logs.
 	second, err := f.svc.RunPlan(context.Background(), plan.ID)
 	if err == nil {
 		t.Fatal("expected the second run to fail too")
@@ -384,6 +385,53 @@ func TestRunPlanResticFailureScrubsSecrets(t *testing.T) {
 	}
 	if len(runs) != 2 {
 		t.Errorf("runs = %d, want 2", len(runs))
+	}
+}
+
+// TestRunPlanLogNameMatchesRunRow checks that a run's log is named
+// after the run row it belongs to, backup-<planID>-<runID>.log, that
+// the row stores that same path, and that two runs of one plan never
+// share a log — not even when both happen inside the same second.
+func TestRunPlanLogNameMatchesRunRow(t *testing.T) {
+	dir := t.TempDir()
+	f := newRunFixture(t, dir, writeRecordingRestic(t, dir, 0))
+	setResticOutput(t, dir, runSummaryLine+"\n", "")
+	plan := seedRunPlan(t, f, nil)
+
+	paths := make([]string, 0, 2)
+	for i := 0; i < 2; i++ {
+		run, err := f.svc.RunPlan(context.Background(), plan.ID)
+		if err != nil {
+			t.Fatalf("RunPlan %d: %v", i, err)
+		}
+		want := fmt.Sprintf("backup-%d-%d.log", plan.ID, run.ID)
+		if base := filepath.Base(run.LogPath); base != want {
+			t.Errorf("run %d log name = %q, want %q", run.ID, base, want)
+		}
+		if filepath.Dir(run.LogPath) != f.logs {
+			t.Errorf("run %d log %q is not under %q", run.ID, run.LogPath, f.logs)
+		}
+		info, err := os.Stat(run.LogPath)
+		if err != nil {
+			t.Fatalf("stat run %d log: %v", run.ID, err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("run %d log perms = %o, want 600", run.ID, perm)
+		}
+		stored, err := f.db.GetBackupRun(run.ID)
+		if err != nil {
+			t.Fatalf("GetBackupRun: %v", err)
+		}
+		if stored == nil {
+			t.Fatalf("run %d has no row", run.ID)
+		}
+		if stored.LogPath != run.LogPath {
+			t.Errorf("run %d row log_path = %q, want %q", run.ID, stored.LogPath, run.LogPath)
+		}
+		paths = append(paths, run.LogPath)
+	}
+	if paths[0] == paths[1] {
+		t.Errorf("two runs share the log %q", paths[0])
 	}
 }
 

@@ -17,8 +17,11 @@ const (
 	// BackupRunStatusFailed marks a run that errored (pre-step, restic
 	// or repository failure).
 	BackupRunStatusFailed BackupRunStatus = "failed"
-	// BackupRunStatusSkipped marks a run that was not executed, e.g.
-	// because another run of the same plan was already in progress.
+	// BackupRunStatusSkipped marks a run that was not executed because
+	// the plan's daily time window did not allow it. A run refused
+	// because the same plan is already running writes no row at all
+	// (the service returns ErrRunAlreadyRunning), so it never lands
+	// here.
 	BackupRunStatusSkipped BackupRunStatus = "skipped"
 )
 

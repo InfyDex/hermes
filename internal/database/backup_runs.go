@@ -63,6 +63,14 @@ func (db *DB) UpdateBackupRun(r *models.BackupRun) error {
 	return err
 }
 
+// SetBackupRunLogPath records where a run writes its log. The log file
+// is named after the run id (backup-<planID>-<runID>.log), so the path
+// is only known once the row exists.
+func (db *DB) SetBackupRunLogPath(id int64, path string) error {
+	_, err := db.conn.Exec(`UPDATE backup_runs SET log_path=? WHERE id=?`, path, id)
+	return err
+}
+
 // GetBackupRun returns the run with the given ID, or nil when no such
 // run exists.
 func (db *DB) GetBackupRun(id int64) (*models.BackupRun, error) {
