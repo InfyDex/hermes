@@ -23,18 +23,21 @@ type Scheduler struct {
 	cron     *cron.Cron
 	db       *database.DB
 	executor *executor.Executor
+	backup   BackupRunner
 
-	mu      sync.Mutex
-	entries map[int64]cron.EntryID
+	mu          sync.Mutex
+	entries     map[int64]cron.EntryID
+	planEntries map[int64]cron.EntryID
 }
 
 func New(db *database.DB, exec *executor.Executor) *Scheduler {
 	c := cron.New(cron.WithParser(models.CronParser), cron.WithChain(cron.Recover(cron.DefaultLogger)))
 	return &Scheduler{
-		cron:     c,
-		db:       db,
-		executor: exec,
-		entries:  make(map[int64]cron.EntryID),
+		cron:        c,
+		db:          db,
+		executor:    exec,
+		entries:     make(map[int64]cron.EntryID),
+		planEntries: make(map[int64]cron.EntryID),
 	}
 }
 

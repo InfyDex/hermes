@@ -130,6 +130,15 @@ func main() {
 		cfg.Backup.StagingDir, cfg.Logs.Directory,
 		backup.PreStepExecutor{StagingBase: cfg.Backup.StagingDir})
 
+	// Backup plans fire through the scheduler: install the runner that
+	// runs them and register the plans that exist when the server
+	// starts. Plans created, updated or deleted later are registered by
+	// the handlers that change them.
+	sched.SetBackupRunner(backupService)
+	if err := sched.ScheduleBackupPlans(); err != nil {
+		log.Printf("Warning: failed to schedule backup plans: %v", err)
+	}
+
 	apiHandler := api.New(db, sched, exec, fleetMgr)
 	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy, cfg.Scripts.Directory, backupService)
 
