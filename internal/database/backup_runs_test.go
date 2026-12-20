@@ -1,0 +1,273 @@
+package database_test
+
+import (
+	"database/sql"
+	"testing"
+	"time"
+
+	"github.com/hermes-scheduler/hermes/internal/database"
+	"github.com/hermes-scheduler/hermes/internal/models"
+	"github.com/hermes-scheduler/hermes/internal/testutil"
+)
+
+// seedBackupRunPlan creates a destination and a plan named name for
+// it, returning the plan id backup_runs rows point at. Destination and
+// plan names are unique, so every seed needs its own.
+func seedBackupRunPlan(t *testing.T, db *database.DB, name string) int64 {
+	t.Helper()
+	d := &models.BackupDestination{
+		Name:     "dest-" + name,
+		Type:     "local",
+		Location: t.TempDir(),
+	}
+	if err := db.CreateBackupDestination(d); err != nil {
+		t.Fatalf("seed destination: %v", err)
+	}
+	p := validBackupPlanRow()
+	p.Name = name
+	p.DestinationID = d.ID
+	if err := db.CreateBackupPlan(p); err != nil {
+		t.Fatalf("seed plan: %v", err)
+	}
+	return p.ID
+}
+
+func newRunningBackupRun(t *testing.T, db *database.DB, planID int64) *models.BackupRun {
+	t.Helper()
+	r := &models.BackupRun{
+		PlanID:    planID,
+		StartedAt: time.Now().UTC(),
+		Status:    models.BackupRunStatusRunning,
+		LogPath:   "/data/logs/backup_1_20260101_000000.log",
+	}
+	if err := db.CreateBackupRun(r); err != nil {
+		t.Fatalf("CreateBackupRun: %v", err)
+	}
+	if r.ID == 0 {
+		t.Fatal("expected CreateBackupRun to set the ID")
+	}
+	return r
+}
+
+func TestBackupRunCreateAndGet(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	r := newRunningBackupRun(t, db, planID)
+
+	got, err := db.GetBackupRun(r.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got == nil {
+		t.Fatal("GetBackupRun returned nil for an existing run")
+	}
+	if got.PlanID != planID {
+		t.Errorf("plan_id = %d, want %d", got.PlanID, planID)
+	}
+	if got.Status != models.BackupRunStatusRunning {
+		t.Errorf("status = %q, want running", got.Status)
+	}
+	if got.LogPath != r.LogPath {
+		t.Errorf("log_path = %q, want %q", got.LogPath, r.LogPath)
+	}
+	if diff := got.StartedAt.Sub(r.StartedAt); diff < -2*time.Second || diff > 2*time.Second {
+		t.Errorf("started_at = %v, want about %v", got.StartedAt, r.StartedAt)
+	}
+	if got.FinishedAt.Valid {
+		t.Errorf("finished_at = %v, want NULL while running", got.FinishedAt)
+	}
+	if got.SnapshotID != "" || got.FilesNew != 0 || got.FilesChanged != 0 ||
+		got.BytesAdded != 0 || got.BytesTotal != 0 || got.DurationS != 0 || got.Error != "" {
+		t.Errorf("finishing fields not at their defaults: %+v", got)
+	}
+}
+
+func TestBackupRunGetMissing(t *testing.T) {
+	db := testutil.TestDB(t)
+	got, err := db.GetBackupRun(9999)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got != nil {
+		t.Errorf("GetBackupRun = %+v, want nil", got)
+	}
+}
+
+func TestBackupRunUpdate(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	r := newRunningBackupRun(t, db, planID)
+
+	finished := time.Now().UTC()
+	r.FinishedAt = sql.NullTime{Time: finished, Valid: true}
+	r.Status = models.BackupRunStatusOK
+	r.SnapshotID = "ab12cd34"
+	r.FilesNew = 3
+	r.FilesChanged = 1
+	r.BytesAdded = 1024
+	r.BytesTotal = 204800
+	r.DurationS = 12.5
+	r.LogPath = "/data/logs/backup_1_20260101_000001.log"
+	if err := db.UpdateBackupRun(r); err != nil {
+		t.Fatalf("UpdateBackupRun: %v", err)
+	}
+
+	got, err := db.GetBackupRun(r.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got.Status != models.BackupRunStatusOK {
+		t.Errorf("status = %q, want ok", got.Status)
+	}
+	if !got.FinishedAt.Valid {
+		t.Error("finished_at not set")
+	} else if diff := got.FinishedAt.Time.Sub(finished); diff < -2*time.Second || diff > 2*time.Second {
+		t.Errorf("finished_at = %v, want about %v", got.FinishedAt.Time, finished)
+	}
+	if got.SnapshotID != "ab12cd34" || got.FilesNew != 3 || got.FilesChanged != 1 ||
+		got.BytesAdded != 1024 || got.BytesTotal != 204800 {
+		t.Errorf("stats = %+v, want the stored ones", got)
+	}
+	if got.DurationS != 12.5 {
+		t.Errorf("duration_s = %v, want 12.5", got.DurationS)
+	}
+	if got.LogPath != r.LogPath {
+		t.Errorf("log_path = %q, want %q", got.LogPath, r.LogPath)
+	}
+	if got.Error != "" {
+		t.Errorf("error = %q, want empty", got.Error)
+	}
+}
+
+func TestBackupRunUpdateFailed(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	r := newRunningBackupRun(t, db, planID)
+
+	r.FinishedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+	r.Status = models.BackupRunStatusFailed
+	r.Error = "restic backup: exit status 1"
+	if err := db.UpdateBackupRun(r); err != nil {
+		t.Fatalf("UpdateBackupRun: %v", err)
+	}
+	got, err := db.GetBackupRun(r.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got.Status != models.BackupRunStatusFailed {
+		t.Errorf("status = %q, want failed", got.Status)
+	}
+	if got.Error != r.Error {
+		t.Errorf("error = %q, want %q", got.Error, r.Error)
+	}
+	if got.SnapshotID != "" || got.FilesNew != 0 {
+		t.Errorf("stats = %+v, want none for a failed run", got)
+	}
+}
+
+func TestBackupRunList(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	other := seedBackupRunPlan(t, db, "weekly")
+
+	var ids []int64
+	for i := 0; i < 3; i++ {
+		ids = append(ids, newRunningBackupRun(t, db, planID).ID)
+	}
+	newRunningBackupRun(t, db, other)
+
+	runs, err := db.ListBackupRuns(planID, 0)
+	if err != nil {
+		t.Fatalf("ListBackupRuns: %v", err)
+	}
+	if len(runs) != 3 {
+		t.Fatalf("runs = %d, want 3 (only this plan's)", len(runs))
+	}
+	for i, want := range []int64{ids[2], ids[1], ids[0]} {
+		if runs[i].ID != want {
+			t.Errorf("runs[%d].ID = %d, want %d (newest first)", i, runs[i].ID, want)
+		}
+	}
+
+	limited, err := db.ListBackupRuns(planID, 2)
+	if err != nil {
+		t.Fatalf("ListBackupRuns: %v", err)
+	}
+	if len(limited) != 2 || limited[0].ID != ids[2] {
+		t.Errorf("limited = %d runs starting at %d, want 2 starting at %d",
+			len(limited), firstID(limited), ids[2])
+	}
+
+	none, err := db.ListBackupRuns(9999, 0)
+	if err != nil {
+		t.Fatalf("ListBackupRuns: %v", err)
+	}
+	if len(none) != 0 {
+		t.Errorf("runs of an unknown plan = %d, want 0", len(none))
+	}
+}
+
+func firstID(runs []models.BackupRun) int64 {
+	if len(runs) == 0 {
+		return 0
+	}
+	return runs[0].ID
+}
+
+func TestBackupRunCountRunning(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+
+	n, err := db.CountRunningBackupRuns(planID)
+	if err != nil {
+		t.Fatalf("CountRunningBackupRuns: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("count = %d, want 0", n)
+	}
+
+	first := newRunningBackupRun(t, db, planID)
+	second := newRunningBackupRun(t, db, planID)
+	newRunningBackupRun(t, db, seedBackupRunPlan(t, db, "weekly"))
+
+	n, err = db.CountRunningBackupRuns(planID)
+	if err != nil {
+		t.Fatalf("CountRunningBackupRuns: %v", err)
+	}
+	if n != 2 {
+		t.Errorf("count = %d, want 2 (the other plan's run does not count)", n)
+	}
+
+	first.Status = models.BackupRunStatusOK
+	first.FinishedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+	if err := db.UpdateBackupRun(first); err != nil {
+		t.Fatalf("UpdateBackupRun: %v", err)
+	}
+	n, err = db.CountRunningBackupRuns(planID)
+	if err != nil {
+		t.Fatalf("CountRunningBackupRuns: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("count = %d, want 1", n)
+	}
+	if second.Status != models.BackupRunStatusRunning {
+		t.Errorf("the untouched run changed status to %q", second.Status)
+	}
+}
+
+func TestBackupRunSurvivesACrash(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	r := newRunningBackupRun(t, db, planID)
+
+	got, err := db.GetBackupRun(r.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got.Status != models.BackupRunStatusRunning {
+		t.Errorf("status = %q, want the crashed run to stay running", got.Status)
+	}
+	if got.FinishedAt.Valid {
+		t.Error("a crashed run must not have a finish time")
+	}
+}

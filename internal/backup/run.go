@@ -189,13 +189,9 @@ func (s *Service) startRun(planID int64) (*models.BackupRun, *os.File, error) {
 	if err := os.MkdirAll(s.logsDir, 0o750); err != nil {
 		return nil, nil, fmt.Errorf("backup: create log directory: %w", err)
 	}
-	// The name follows the executor's job_<id>_<timestamp>.log
-	// convention; the log retention sweep only matches job_* files, so
-	// backup logs are kept until they are removed by hand.
-	logPath := filepath.Join(s.logsDir, fmt.Sprintf("backup_%d_%s.log", planID, now.Format("20060102_150405")))
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	logPath, logFile, err := s.openRunLog(planID, now)
 	if err != nil {
-		return nil, nil, fmt.Errorf("backup: create run log: %w", err)
+		return nil, nil, err
 	}
 	run := &models.BackupRun{
 		PlanID:    planID,
@@ -209,6 +205,39 @@ func (s *Service) startRun(planID int64) (*models.BackupRun, *os.File, error) {
 	}
 	return run, logFile, nil
 }
+
+// openRunLog creates a run's log file, backup_<planID>_<timestamp>.log,
+// with mode 0600. The name follows the executor's job log convention;
+// the log retention sweep only matches job_* files, so backup logs are
+// kept until they are removed by hand. The file is created exclusively,
+// and a second run of the same plan inside the same second — a retry
+// after a fast failure, say — gets a numbered suffix instead of
+// overwriting or sharing the first run's log.
+func (s *Service) openRunLog(planID int64, now time.Time) (string, *os.File, error) {
+	stamp := now.Format("20060102_150405")
+	for attempt := 1; attempt <= openRunLogAttempts; attempt++ {
+		name := fmt.Sprintf("backup_%d_%s.log", planID, stamp)
+		if attempt > 1 {
+			name = fmt.Sprintf("backup_%d_%s_%d.log", planID, stamp, attempt)
+		}
+		path := filepath.Join(s.logsDir, name)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+		if err == nil {
+			return path, f, nil
+		}
+		if !os.IsExist(err) {
+			return "", nil, fmt.Errorf("backup: create run log: %w", err)
+		}
+	}
+	return "", nil, fmt.Errorf("backup: create run log: %d log files for plan %d in the same second", openRunLogAttempts, planID)
+}
+
+// openRunLogAttempts bounds how many log file names of one run are
+// tried before giving up: two runs of the same plan in the same
+// second collide on the timestamp, and the guard against concurrent
+// runs means a collision can only come from runs that ended within the
+// same second.
+const openRunLogAttempts = 100
 
 // finishRun writes the final state of a run: status, statistics,
 // duration, scrubbed error and log path. errMsg is already scrubbed by
