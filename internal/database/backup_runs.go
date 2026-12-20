@@ -1,0 +1,142 @@
+package database
+
+import (
+	"database/sql"
+	"fmt"
+
+	"github.com/hermes-scheduler/hermes/internal/models"
+)
+
+// migrateBackupRuns creates the backup_runs table, which records one
+// row per execution of a backup plan.
+func (db *DB) migrateBackupRuns() error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS backup_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		plan_id INTEGER NOT NULL,
+		started_at DATETIME NOT NULL,
+		finished_at DATETIME,
+		status TEXT NOT NULL DEFAULT 'running',
+		snapshot_id TEXT NOT NULL DEFAULT '',
+		files_new INTEGER NOT NULL DEFAULT 0,
+		files_changed INTEGER NOT NULL DEFAULT 0,
+		bytes_added INTEGER NOT NULL DEFAULT 0,
+		bytes_total INTEGER NOT NULL DEFAULT 0,
+		duration_s REAL NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '',
+		log_path TEXT NOT NULL DEFAULT '',
+		FOREIGN KEY (plan_id) REFERENCES backup_plans(id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_backup_runs_plan_id ON backup_runs(plan_id);
+	CREATE INDEX IF NOT EXISTS idx_backup_runs_status ON backup_runs(status);
+	`
+	_, err := db.conn.Exec(schema)
+	return err
+}
+
+// CreateBackupRun stores a new run row and sets its ID. The caller sets
+// Status (normally "running") and StartedAt; the finishing fields stay
+// at their defaults until UpdateBackupRun is called.
+func (db *DB) CreateBackupRun(r *models.BackupRun) error {
+	result, err := db.conn.Exec(`
+		INSERT INTO backup_runs (plan_id, started_at, status, log_path)
+		VALUES (?, ?, ?, ?)`,
+		r.PlanID, r.StartedAt, r.Status, r.LogPath)
+	if err != nil {
+		return err
+	}
+	r.ID, err = result.LastInsertId()
+	return err
+}
+
+// UpdateBackupRun stores the finishing state of a run: when it ended,
+// its final status, the restic snapshot statistics, the duration, the
+// error message and the log path.
+func (db *DB) UpdateBackupRun(r *models.BackupRun) error {
+	_, err := db.conn.Exec(`
+		UPDATE backup_runs SET finished_at=?, status=?, snapshot_id=?, files_new=?,
+		    files_changed=?, bytes_added=?, bytes_total=?, duration_s=?, error=?, log_path=?
+		WHERE id=?`,
+		r.FinishedAt, r.Status, r.SnapshotID, r.FilesNew,
+		r.FilesChanged, r.BytesAdded, r.BytesTotal, r.DurationS, r.Error, r.LogPath, r.ID)
+	return err
+}
+
+// GetBackupRun returns the run with the given ID, or nil when no such
+// run exists.
+func (db *DB) GetBackupRun(id int64) (*models.BackupRun, error) {
+	row := db.conn.QueryRow(`
+		SELECT id, plan_id, started_at, finished_at, status, snapshot_id,
+		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, log_path
+		FROM backup_runs WHERE id = ?`, id)
+	r, err := scanBackupRunRow(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ListBackupRuns returns the runs of a plan, newest first. A limit of
+// zero or less returns every run of the plan.
+func (db *DB) ListBackupRuns(planID int64, limit int) ([]models.BackupRun, error) {
+	query := `
+		SELECT id, plan_id, started_at, finished_at, status, snapshot_id,
+		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, log_path
+		FROM backup_runs WHERE plan_id = ? ORDER BY id DESC`
+	var args []interface{}
+	args = append(args, planID)
+	if limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := db.conn.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.BackupRun
+	for rows.Next() {
+		r, err := scanBackupRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CountRunningBackupRuns reports how many runs of a plan are still
+// marked "running". A healthy process keeps this at most one per plan;
+// a value above one means earlier runs crashed before finishing.
+func (db *DB) CountRunningBackupRuns(planID int64) (int, error) {
+	var n int
+	err := db.conn.QueryRow(`SELECT COUNT(*) FROM backup_runs WHERE plan_id = ? AND status = ?`,
+		planID, models.BackupRunStatusRunning).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count running backup runs: %w", err)
+	}
+	return n, nil
+}
+
+type backupRunScanner interface {
+	Scan(dest ...interface{}) error
+}
+
+func scanBackupRunFields(s backupRunScanner) (models.BackupRun, error) {
+	var r models.BackupRun
+	err := s.Scan(&r.ID, &r.PlanID, &r.StartedAt, &r.FinishedAt, &r.Status, &r.SnapshotID,
+		&r.FilesNew, &r.FilesChanged, &r.BytesAdded, &r.BytesTotal, &r.DurationS, &r.Error, &r.LogPath)
+	return r, err
+}
+
+func scanBackupRun(rows *sql.Rows) (models.BackupRun, error) {
+	return scanBackupRunFields(rows)
+}
+
+func scanBackupRunRow(row *sql.Row) (models.BackupRun, error) {
+	return scanBackupRunFields(row)
+}

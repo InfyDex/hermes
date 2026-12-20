@@ -45,6 +45,12 @@ type TestResult struct {
 // via PATH) when empty.
 type Restic struct {
 	Bin string
+	// CacheDir, when set, is exported to restic as RESTIC_CACHE_DIR so
+	// restic's on-disk cache lives in a known directory (under the data
+	// directory) instead of depending on HOME or XDG_CACHE_HOME being
+	// set and writable in the server's environment. Empty leaves the
+	// cache location to restic's default resolution.
+	CacheDir string
 }
 
 func (r Restic) bin() string {
@@ -77,15 +83,24 @@ var resticPassthroughEnv = []string{
 // resticEnv builds the child environment: restic settings from the
 // repo plus a small allowlist of parent settings. It is an allowlist,
 // so hermes secrets and other parent-env values are never inherited
-// by the child.
-func resticEnv(repo Repo) []string {
+// by the child. When cacheDir is non-empty it is exported as
+// RESTIC_CACHE_DIR and the parent's own RESTIC_CACHE_DIR is not passed
+// through, so the variable is defined exactly once and restic's cache
+// lands in the configured directory.
+func resticEnv(repo Repo, cacheDir string) []string {
 	env := make([]string, 0, len(resticPassthroughEnv)+5)
 	for _, name := range resticPassthroughEnv {
+		if cacheDir != "" && name == "RESTIC_CACHE_DIR" {
+			continue
+		}
 		if value, ok := os.LookupEnv(name); ok && value != "" {
 			env = append(env, name+"="+value)
 		}
 	}
 	env = append(env, "RESTIC_REPOSITORY="+repo.Location)
+	if cacheDir != "" {
+		env = append(env, "RESTIC_CACHE_DIR="+cacheDir)
+	}
 	if repo.Password != "" {
 		env = append(env, "RESTIC_PASSWORD="+repo.Password)
 	}
@@ -138,12 +153,33 @@ func stderrTail(stderr []byte, repo Repo) string {
 
 func (r Restic) run(ctx context.Context, repo Repo, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, r.bin(), args...)
-	cmd.Env = resticEnv(repo)
+	cmd.Env = resticEnv(repo, r.CacheDir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// Backup runs `restic backup` with the given arguments — which must
+// carry the sources plus any --exclude and --limit flags — and returns
+// its stdout. Callers pass --json and parse the summary themselves.
+// Failures are reported with the repository secrets scrubbed, matching
+// Init and Test.
+func (r Restic) Backup(ctx context.Context, repo Repo, args ...string) ([]byte, error) {
+	stdout, stderr, err := r.run(ctx, repo, args...)
+	if err == nil {
+		return stdout, nil
+	}
+	msg := strings.TrimSpace(string(stderr))
+	if msg == "" {
+		msg = err.Error()
+	}
+	msg = scrubSecrets(msg, repo)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("restic backup: %w: %s", ctxErr, msg)
+	}
+	return nil, fmt.Errorf("restic backup: %s", msg)
 }
 
 // Init initialises a new restic repository. If the context expires

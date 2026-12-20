@@ -112,7 +112,10 @@ func (db *DB) migrate() error {
 	if err := db.migrateBackups(); err != nil {
 		return err
 	}
-	return db.migrateBackupPlans()
+	if err := db.migrateBackupPlans(); err != nil {
+		return err
+	}
+	return db.migrateBackupRuns()
 }
 
 func (db *DB) ListJobs() ([]models.Job, error) {
