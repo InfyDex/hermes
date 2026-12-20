@@ -57,6 +57,31 @@ func TestBuildPreStepCommand(t *testing.T) {
 			want: []string{"sh", "-c", "echo host"},
 		},
 		{
+			name: "docker-style container name accepted",
+			step: models.BackupPreStep{Type: models.PreStepTypePGDumpAll, Container: "my_pg-1.2", OutputFile: "pg.sql"},
+			want: []string{"docker", "exec", "my_pg-1.2", "pg_dumpall"},
+		},
+		{
+			name:    "container option injection rejected",
+			step:    models.BackupPreStep{Type: models.PreStepTypePGDumpAll, Container: "--privileged", OutputFile: "x.sql"},
+			wantErr: "not a valid container name",
+		},
+		{
+			name:    "container with space rejected",
+			step:    models.BackupPreStep{Type: models.PreStepTypeCustom, Container: "my db", Command: "x", OutputFile: "x.out"},
+			wantErr: "not a valid container name",
+		},
+		{
+			name:    "container with separator rejected",
+			step:    models.BackupPreStep{Type: models.PreStepTypeCustom, Container: "db;rm", Command: "x", OutputFile: "x.out"},
+			wantErr: "not a valid container name",
+		},
+		{
+			name:    "user option injection rejected",
+			step:    models.BackupPreStep{Type: models.PreStepTypePGDumpAll, Container: "pg", User: "--privileged", OutputFile: "x.sql"},
+			wantErr: "must not start",
+		},
+		{
 			name:    "unknown type rejected",
 			step:    models.BackupPreStep{Type: "sqlite", Container: "db", OutputFile: "x.sql"},
 			wantErr: "unknown type",
@@ -333,6 +358,28 @@ func TestPreStepExecutorRun(t *testing.T) {
 			t.Fatalf("staging dir not cleaned up after invalid step: %v", entries)
 		}
 	})
+
+	t.Run("unsafe output file rejected by executor", func(t *testing.T) {
+		// Defense in depth: the step type and command are valid, but the
+		// output file would escape the staging directory. The executor
+		// must re-check it instead of trusting stored rows.
+		fake := &fakePreStepRunner{}
+		exec := backup.PreStepExecutor{StagingBase: base, Runner: fake}
+		bad := []models.BackupPreStep{{Type: models.PreStepTypeCustom, Command: "x", OutputFile: "../escape.out"}}
+		if _, err := exec.Run(context.Background(), 7, bad); err == nil {
+			t.Fatal("expected error for unsafe output file")
+		}
+		if len(fake.calls) != 0 {
+			t.Fatalf("runner called %d times, want 0", len(fake.calls))
+		}
+		entries, err := os.ReadDir(base)
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("staging dir not cleaned up after unsafe output file: %v", entries)
+		}
+	})
 }
 
 func TestPreStepExecutorTimeout(t *testing.T) {
@@ -468,6 +515,26 @@ func TestDockerPreStepRunner(t *testing.T) {
 			[]string{"sh", "-c", "sleep 5"}, outFile)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("error = %v, want DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("deadline kills orphaned grandchildren", func(t *testing.T) {
+		// The background `sleep 8 &` inherits the stderr pipe; killing
+		// only the direct child (sh) would leave Run blocked until the
+		// orphan exits at ~8s. The process-group kill must return at the
+		// 1s deadline instead.
+		outFile := filepath.Join(dir, "orphan.out")
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		start := time.Now()
+		err := backup.DockerPreStepRunner{}.Run(ctx,
+			[]string{"sh", "-c", "sleep 8 & sleep 8"}, outFile)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want DeadlineExceeded", err)
+		}
+		if elapsed > 5*time.Second {
+			t.Fatalf("Run returned after %v; an orphaned child kept the pipes open", elapsed)
 		}
 	})
 }

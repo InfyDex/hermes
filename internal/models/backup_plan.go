@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -138,16 +139,27 @@ func (p *BackupPlan) Validate() error {
 	return nil
 }
 
+// preStepContainerPattern matches Docker container names: they must
+// start with an alphanumeric and contain only alphanumerics, dots,
+// underscores and hyphens. A container value starting with "-" (e.g.
+// "--privileged") would be parsed as a docker exec option instead of a
+// container name, so only this charset is accepted.
+var preStepContainerPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
 // validatePreSteps checks the plan's pre-steps: the type must be
 // known, the output file must be a plain file name (it is joined with
-// the run's staging directory), the dump types need a container and
-// no custom command, and the custom type needs a command and may run
-// inside a container or — with an empty container — directly on the
-// host. User is only meaningful with a container. Newlines and NUL
-// bytes are rejected in every field that reaches argv or a log line;
-// the custom command itself may contain newlines (it is passed to
-// sh -c as one argument).
+// the run's staging directory) and unique across the plan's steps
+// (duplicates would silently overwrite each other's dump), the dump
+// types need a container and no custom command, and the custom type
+// needs a command and may run inside a container or — with an empty
+// container — directly on the host. User is only meaningful with a
+// container. The container name must be a valid Docker container name
+// and the user must not start with "-", so neither can be parsed as a
+// docker exec option. Newlines and NUL bytes are rejected in every
+// field that reaches argv or a log line; the custom command itself may
+// contain newlines (it is passed to sh -c as one argument).
 func (p *BackupPlan) validatePreSteps() error {
+	seenOutputs := make(map[string]int, len(p.PreSteps))
 	for i, step := range p.PreSteps {
 		label := fmt.Sprintf("pre-step %d", i)
 		switch step.Type {
@@ -177,6 +189,16 @@ func (p *BackupPlan) validatePreSteps() error {
 		if err := checkOutputFile(label, step.OutputFile); err != nil {
 			return err
 		}
+		if step.Container != "" && !preStepContainerPattern.MatchString(step.Container) {
+			return fmt.Errorf("backup plan: %s container %q is not a valid container name", label, step.Container)
+		}
+		if strings.HasPrefix(step.User, "-") {
+			return fmt.Errorf("backup plan: %s user must not start with %q", label, "-")
+		}
+		if prev, ok := seenOutputs[step.OutputFile]; ok {
+			return fmt.Errorf("backup plan: %s: output file %q duplicates pre-step %d", label, step.OutputFile, prev)
+		}
+		seenOutputs[step.OutputFile] = i
 	}
 	return nil
 }

@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
@@ -34,9 +36,16 @@ type PreStepRunner interface {
 // type runs `sh -c <command>` inside the container, or — when Container
 // is empty — directly on the host. The dump tools write to stdout; the
 // runner stores that output under the step's OutputFile. Secrets are
-// never placed in argv: they belong in the environment (passed to
-// docker exec with -e from encrypted settings), not the command line.
+// never placed in argv.
+//
+// TODO: injecting secrets into the step environment (e.g. `docker
+// exec -e` from encrypted settings) is not implemented; until it is,
+// pre-steps must not need credentials beyond what their container or
+// the host already provides.
 func BuildPreStepCommand(step models.BackupPreStep) ([]string, error) {
+	if err := checkPreStepTarget(step); err != nil {
+		return nil, err
+	}
 	var inner []string
 	switch step.Type {
 	case models.PreStepTypePGDumpAll:
@@ -65,6 +74,30 @@ func BuildPreStepCommand(step models.BackupPreStep) ([]string, error) {
 	}
 	argv = append(argv, step.Container)
 	return append(argv, inner...), nil
+}
+
+// preStepContainerPattern matches Docker container names: they must
+// start with an alphanumeric and contain only alphanumerics, dots,
+// underscores and hyphens. A value starting with "-" (e.g.
+// "--privileged") would be parsed as a docker exec option instead of a
+// container name, so only this charset is accepted.
+var preStepContainerPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// checkPreStepTarget is the runner-side defense in depth against
+// docker exec option injection: plan validation (models) rejects these
+// at save time, but BuildPreStepCommand must also refuse to build a
+// dangerous argv for unvalidated input (older rows, direct database
+// edits). The user is only checked for a leading "-": it reaches
+// docker as the value of -u, where a dash-led value could be parsed as
+// an option.
+func checkPreStepTarget(step models.BackupPreStep) error {
+	if step.Container != "" && !preStepContainerPattern.MatchString(step.Container) {
+		return fmt.Errorf("backup: pre-step container %q is not a valid container name", step.Container)
+	}
+	if strings.HasPrefix(step.User, "-") {
+		return errors.New(`backup: pre-step user must not start with "-"`)
+	}
+	return nil
 }
 
 // preStepPassthroughEnv lists the parent-environment variables a
@@ -97,7 +130,10 @@ func preStepEnv() []string {
 }
 
 // preStepStderrTail returns the last stderrTailMax runes of the
-// command's stderr, for folding into an error message.
+// command's stderr, for folding into an error message. Callers must
+// treat the result as potentially sensitive: a custom pre-step command
+// can echo credentials or other secrets to stderr, and the tail ends
+// up in run logs and notifications.
 func preStepStderrTail(stderr *bytes.Buffer) string {
 	runes := []rune(stderr.String())
 	if len(runes) > stderrTailMax {
@@ -106,10 +142,23 @@ func preStepStderrTail(stderr *bytes.Buffer) string {
 	return strings.TrimSpace(string(runes))
 }
 
+// preStepWaitDelay bounds how long cmd.Run keeps waiting after the
+// context is done or the command exits, for children that escaped the
+// process-group kill (e.g. by calling setsid): the command and its I/O
+// pipes are then shut down instead of waited on forever.
+const preStepWaitDelay = 5 * time.Second
+
 // DockerPreStepRunner runs pre-step commands with exec.CommandContext,
 // capturing stdout into the given output file (created or truncated,
 // mode 0600) and folding a bounded stderr tail into errors. It is the
 // default runner for PreStepExecutor.
+//
+// The command runs in its own process group and the whole group is
+// killed when the context is done, so a command that leaves background
+// children behind (e.g. `sh -c "sleep 8 & sleep 8"`) cannot keep the
+// step running past its deadline. A command that exits successfully
+// but leaves a child holding the output pipes open fails with
+// os/exec.ErrWaitDelay after preStepWaitDelay instead of hanging.
 type DockerPreStepRunner struct{}
 
 // Run executes argv and stores the command's stdout in outFile.
@@ -128,6 +177,30 @@ func (DockerPreStepRunner) Run(ctx context.Context, argv []string, outFile strin
 	cmd.Stdout = f
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	// Kill the whole process group, not just the direct child: a custom
+	// command's background grandchildren inherit the output pipes, and
+	// killing only the direct child would leave cmd.Run blocked until
+	// those grandchildren exit on their own (blowing the deadline).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		// A negative pid signals the whole process group.
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				// The group is already gone; let Wait report the
+				// command's own exit status.
+				return os.ErrProcessDone
+			}
+			return err
+		}
+		return nil
+	}
+	// Backstop for children that escaped the group: shut the command and
+	// its pipes down shortly after the context is done instead of
+	// waiting forever.
+	cmd.WaitDelay = preStepWaitDelay
 	if err := cmd.Run(); err != nil {
 		// The command may be a user-supplied custom command that could
 		// contain secrets, so argv is deliberately not included here.
@@ -176,11 +249,35 @@ func SourcesWithStaging(sources []string, stagingDir string) []string {
 	return append(out, stagingDir)
 }
 
+// checkStagingOutputFile re-validates a pre-step's output file name as
+// defense in depth: plans are validated when saved, but the executor
+// must not trust stored rows (older data, direct database edits),
+// because the name is joined into the staging directory path.
+func checkStagingOutputFile(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("backup: pre-step output file is required")
+	}
+	if name == "." || name == ".." || filepath.Base(name) != name || filepath.IsAbs(name) {
+		return fmt.Errorf("backup: pre-step output file %q must be a plain file name", name)
+	}
+	if strings.ContainsAny(name, "\n\r\x00") {
+		return errors.New("backup: pre-step output file must not contain newlines or NUL bytes")
+	}
+	return nil
+}
+
 // PreStepExecutor runs a plan's pre-steps into a per-run staging
 // directory. StagingBase is the base directory (config
 // HERMES_BACKUP_STAGING_DIR); Timeout bounds each step when the
-// caller's context has no deadline; Runner executes the commands and
-// defaults to DockerPreStepRunner when nil.
+// caller's context has no deadline of its own — when the caller sets a
+// deadline, that deadline wins for every step, so one step can consume
+// the whole run's budget; Runner executes the commands and defaults to
+// DockerPreStepRunner when nil.
+//
+// TODO: staging directories left behind by a crash (the process died
+// before Cleanup ran) are not swept here; the backup run orchestrator
+// (P2.4) should remove stale plan-* directories from the staging base
+// at startup.
 type PreStepExecutor struct {
 	StagingBase string
 	Timeout     time.Duration
@@ -214,6 +311,10 @@ func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.B
 		return "", fmt.Errorf("backup: pre-step: create staging directory: %w", err)
 	}
 	for i, step := range steps {
+		if err := checkStagingOutputFile(step.OutputFile); err != nil {
+			_ = Cleanup(stagingDir)
+			return "", err
+		}
 		argv, err := BuildPreStepCommand(step)
 		if err != nil {
 			_ = Cleanup(stagingDir)
@@ -230,7 +331,9 @@ func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.B
 
 // runStep runs one pre-step under a per-step timeout. When the
 // caller's context already has a deadline it is kept, so the caller's
-// bound always wins; otherwise the executor's timeout applies.
+// bound always wins — note that this lets a single step consume the
+// whole run's budget, since every step shares the caller's deadline;
+// otherwise the executor's timeout applies per step.
 func (e PreStepExecutor) runStep(ctx context.Context, runner PreStepRunner, timeout time.Duration, argv []string, outFile string, index int, stepType string) error {
 	stepCtx := ctx
 	var cancel context.CancelFunc

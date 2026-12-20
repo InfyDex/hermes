@@ -35,7 +35,7 @@ func TestBackupPlanValidateOK(t *testing.T) {
 	}
 
 	p.PreSteps = []models.BackupPreStep{
-		{Type: models.PreStepTypePGDumpAll, Container: "pg", OutputFile: "pg.sql"},
+		{Type: models.PreStepTypePGDumpAll, Container: "my_pg-1.2", OutputFile: "pg.sql"},
 		{Type: models.PreStepTypeMySQL, Container: "mysql", User: "root", OutputFile: "mysql.sql"},
 		{Type: models.PreStepTypeMongoDump, Container: "mongo", OutputFile: "mongo.archive"},
 		{Type: models.PreStepTypeCustom, Container: "app", Command: "echo dump", OutputFile: "app.out"},
@@ -116,6 +116,21 @@ func TestBackupPlanValidateRejects(t *testing.T) {
 		{"pre-step user NUL", func(p *models.BackupPlan) {
 			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "db", User: "u\x00", OutputFile: "x.sql"}}
 		}, "newlines or NUL"},
+		{"pre-step duplicate output file", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{
+				{Type: models.PreStepTypePGDumpAll, Container: "pg", OutputFile: "dump.sql"},
+				{Type: models.PreStepTypeMySQL, Container: "mysql", OutputFile: "dump.sql"},
+			}
+		}, "duplicates"},
+		{"pre-step container option injection", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "--privileged", OutputFile: "x.sql"}}
+		}, "not a valid container name"},
+		{"pre-step container with space", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "my db", OutputFile: "x.sql"}}
+		}, "not a valid container name"},
+		{"pre-step user option injection", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "pg", User: "--privileged", OutputFile: "x.sql"}}
+		}, "must not start"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
