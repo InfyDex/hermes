@@ -162,6 +162,7 @@ func main() {
 	apiHandler.RegisterRoutes(adminAPI)
 	apiHandler.RegisterFleetRoutes(adminAPI)
 	api.RegisterBackupRoutes(adminAPI, backupService)
+	api.RegisterBackupPlanRoutes(adminAPI, db, backupService, sched)
 
 	webRouter := root.NewRoute().MatcherFunc(func(r *http.Request, _ *mux.RouteMatch) bool {
 		path := r.URL.Path
