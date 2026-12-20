@@ -1,0 +1,245 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/hermes-scheduler/hermes/internal/models"
+)
+
+// DefaultPreStepTimeout bounds a single pre-step when the caller's
+// context has no deadline of its own.
+const DefaultPreStepTimeout = 15 * time.Minute
+
+// PreStepRunner executes one pre-step command. argv is the full
+// command line (argv[0] is the binary); the runner must capture the
+// command's stdout into outFile, which lives inside the run's staging
+// directory. Implementations must never put secrets in argv or log
+// them; the command itself is user configuration, so error messages
+// should carry only the step description and a bounded stderr tail.
+type PreStepRunner interface {
+	Run(ctx context.Context, argv []string, outFile string) error
+}
+
+// BuildPreStepCommand builds the argv for one pre-step as a pure
+// function, so it can be tested without Docker. The dump types run
+// their tool inside the step's container via `docker exec`; the custom
+// type runs `sh -c <command>` inside the container, or — when Container
+// is empty — directly on the host. The dump tools write to stdout; the
+// runner stores that output under the step's OutputFile. Secrets are
+// never placed in argv: they belong in the environment (passed to
+// docker exec with -e from encrypted settings), not the command line.
+func BuildPreStepCommand(step models.BackupPreStep) ([]string, error) {
+	var inner []string
+	switch step.Type {
+	case models.PreStepTypePGDumpAll:
+		inner = []string{"pg_dumpall"}
+	case models.PreStepTypeMySQL:
+		inner = []string{"mysqldump", "--all-databases"}
+	case models.PreStepTypeMongoDump:
+		inner = []string{"mongodump", "--archive"}
+	case models.PreStepTypeCustom:
+		if strings.TrimSpace(step.Command) == "" {
+			return nil, errors.New("backup: custom pre-step requires a command")
+		}
+		inner = []string{"sh", "-c", step.Command}
+	default:
+		return nil, fmt.Errorf("backup: pre-step has unknown type %q", step.Type)
+	}
+	if step.Container == "" {
+		if step.Type != models.PreStepTypeCustom {
+			return nil, fmt.Errorf("backup: %s pre-step requires a container", step.Type)
+		}
+		return inner, nil
+	}
+	argv := []string{"docker", "exec"}
+	if step.User != "" {
+		argv = append(argv, "-u", step.User)
+	}
+	argv = append(argv, step.Container)
+	return append(argv, inner...), nil
+}
+
+// preStepPassthroughEnv lists the parent-environment variables a
+// pre-step command may need: PATH/HOME plus the Docker client
+// settings that tell it which daemon to talk to. Everything else in
+// the parent environment (in particular hermes secrets) is not passed
+// to the child.
+var preStepPassthroughEnv = []string{
+	"PATH",
+	"HOME",
+	"DOCKER_HOST",
+	"DOCKER_CONTEXT",
+	"DOCKER_CONFIG",
+	"DOCKER_CERT_PATH",
+	"DOCKER_TLS_DIR",
+	"DOCKER_API_VERSION",
+	"DOCKER_CLIENT_TIMEOUT",
+}
+
+// preStepEnv builds the child environment: an allowlist of parent
+// settings, so hermes secrets are never inherited by the command.
+func preStepEnv() []string {
+	env := make([]string, 0, len(preStepPassthroughEnv))
+	for _, name := range preStepPassthroughEnv {
+		if value, ok := os.LookupEnv(name); ok && value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
+// preStepStderrTail returns the last stderrTailMax runes of the
+// command's stderr, for folding into an error message.
+func preStepStderrTail(stderr *bytes.Buffer) string {
+	runes := []rune(stderr.String())
+	if len(runes) > stderrTailMax {
+		runes = runes[len(runes)-stderrTailMax:]
+	}
+	return strings.TrimSpace(string(runes))
+}
+
+// DockerPreStepRunner runs pre-step commands with exec.CommandContext,
+// capturing stdout into the given output file (created or truncated,
+// mode 0600) and folding a bounded stderr tail into errors. It is the
+// default runner for PreStepExecutor.
+type DockerPreStepRunner struct{}
+
+// Run executes argv and stores the command's stdout in outFile.
+func (DockerPreStepRunner) Run(ctx context.Context, argv []string, outFile string) error {
+	if len(argv) == 0 {
+		return errors.New("backup: pre-step command is empty")
+	}
+	f, err := os.OpenFile(outFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("backup: pre-step: create output file: %w", err)
+	}
+	defer f.Close()
+
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = preStepEnv()
+	cmd.Stdout = f
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		// The command may be a user-supplied custom command that could
+		// contain secrets, so argv is deliberately not included here.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("backup: pre-step: %w: %s", ctxErr, preStepStderrTail(&stderr))
+		}
+		if tail := preStepStderrTail(&stderr); tail != "" {
+			return fmt.Errorf("backup: pre-step: %w: %s", err, tail)
+		}
+		return fmt.Errorf("backup: pre-step: %w", err)
+	}
+	return nil
+}
+
+// StagingDirFor returns the per-run staging directory path for a
+// plan: <base>/plan-<id>-<unixnano>. It does not create the directory.
+// The nanosecond timestamp makes the path unique per run.
+func StagingDirFor(base string, planID int64, runAt time.Time) string {
+	return filepath.Join(base, fmt.Sprintf("plan-%d-%d", planID, runAt.UnixNano()))
+}
+
+// Cleanup removes a staging directory and everything in it. An empty
+// path is a no-op; removing a missing directory is not an error.
+func Cleanup(stagingDir string) error {
+	if stagingDir == "" {
+		return nil
+	}
+	return os.RemoveAll(stagingDir)
+}
+
+// SourcesWithStaging returns sources with the staging directory
+// appended, so the pre-step dumps are included in the backup. The
+// staging directory is appended at most once; an empty staging
+// directory returns sources unchanged.
+func SourcesWithStaging(sources []string, stagingDir string) []string {
+	if stagingDir == "" {
+		return sources
+	}
+	for _, source := range sources {
+		if source == stagingDir {
+			return sources
+		}
+	}
+	out := make([]string, 0, len(sources)+1)
+	out = append(out, sources...)
+	return append(out, stagingDir)
+}
+
+// PreStepExecutor runs a plan's pre-steps into a per-run staging
+// directory. StagingBase is the base directory (config
+// HERMES_BACKUP_STAGING_DIR); Timeout bounds each step when the
+// caller's context has no deadline; Runner executes the commands and
+// defaults to DockerPreStepRunner when nil.
+type PreStepExecutor struct {
+	StagingBase string
+	Timeout     time.Duration
+	Runner      PreStepRunner
+}
+
+// Run executes the pre-steps in order and returns the staging
+// directory holding their output files. With no steps it returns an
+// empty path and creates nothing. On the first failure it removes the
+// staging directory and returns the error; on success it returns the
+// directory and leaves cleanup to the caller, who must remove it after
+// the backup run finishes.
+func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.BackupPreStep) (string, error) {
+	if len(steps) == 0 {
+		return "", nil
+	}
+	if e.StagingBase == "" {
+		return "", errors.New("backup: pre-step staging base directory is not configured")
+	}
+	runner := e.Runner
+	if runner == nil {
+		runner = DockerPreStepRunner{}
+	}
+	timeout := e.Timeout
+	if timeout <= 0 {
+		timeout = DefaultPreStepTimeout
+	}
+
+	stagingDir := StagingDirFor(e.StagingBase, planID, time.Now())
+	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+		return "", fmt.Errorf("backup: pre-step: create staging directory: %w", err)
+	}
+	for i, step := range steps {
+		argv, err := BuildPreStepCommand(step)
+		if err != nil {
+			_ = Cleanup(stagingDir)
+			return "", err
+		}
+		outFile := filepath.Join(stagingDir, step.OutputFile)
+		if err := e.runStep(ctx, runner, timeout, argv, outFile, i, step.Type); err != nil {
+			_ = Cleanup(stagingDir)
+			return "", err
+		}
+	}
+	return stagingDir, nil
+}
+
+// runStep runs one pre-step under a per-step timeout. When the
+// caller's context already has a deadline it is kept, so the caller's
+// bound always wins; otherwise the executor's timeout applies.
+func (e PreStepExecutor) runStep(ctx context.Context, runner PreStepRunner, timeout time.Duration, argv []string, outFile string, index int, stepType string) error {
+	stepCtx := ctx
+	var cancel context.CancelFunc
+	if _, ok := ctx.Deadline(); !ok {
+		stepCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	if err := runner.Run(stepCtx, argv, outFile); err != nil {
+		return fmt.Errorf("backup: pre-step %d (%s): %w", index, stepType, err)
+	}
+	return nil
+}

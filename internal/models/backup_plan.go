@@ -18,6 +18,41 @@ type BackupRetention struct {
 	KeepYearly  int `json:"keep_yearly"`
 }
 
+// Pre-step types understood by the backup pre-step runner.
+const (
+	// PreStepTypePGDumpAll dumps every PostgreSQL database with
+	// pg_dumpall inside the step's container.
+	PreStepTypePGDumpAll = "pg_dumpall"
+	// PreStepTypeMySQL dumps every database with
+	// mysqldump --all-databases inside the step's container.
+	PreStepTypeMySQL = "mysql"
+	// PreStepTypeMongoDump dumps every MongoDB database with
+	// mongodump --archive inside the step's container.
+	PreStepTypeMongoDump = "mongodump"
+	// PreStepTypeCustom runs an arbitrary command, inside the
+	// step's container or — when Container is empty — directly on
+	// the host.
+	PreStepTypeCustom = "custom"
+)
+
+// BackupPreStep is a database dump that runs before the plan's
+// backup, so live database files are captured in a consistent state.
+// The dump tool writes to stdout; the runner stores it under
+// OutputFile inside the run's staging directory, which is then added
+// to the plan's sources automatically.
+type BackupPreStep struct {
+	Type       string `json:"type"`
+	Container  string `json:"container"`         // docker container name; empty = host (custom only)
+	User       string `json:"user,omitempty"`    // container user for docker exec -u
+	OutputFile string `json:"output_file"`       // file name inside the staging dir
+	Command    string `json:"command,omitempty"` // custom type only, run via sh -c
+}
+
+// ValidPreStepTypes lists the accepted BackupPreStep.Type values.
+func ValidPreStepTypes() []string {
+	return []string{PreStepTypePGDumpAll, PreStepTypeMySQL, PreStepTypeMongoDump, PreStepTypeCustom}
+}
+
 // BackupPlan is a scheduled backup configuration: which sources to
 // copy to a backup destination, on which schedule, with optional
 // bandwidth limits, a daily time window and snapshot retention.
@@ -28,6 +63,7 @@ type BackupPlan struct {
 	Sources           []string        `json:"sources"`
 	Excludes          []string        `json:"excludes"`
 	ExcludePresets    []string        `json:"exclude_presets"`
+	PreSteps          []BackupPreStep `json:"pre_steps"`
 	CronExpr          string          `json:"cron_expr"`
 	Enabled           bool            `json:"enabled"`
 	BandwidthUpKbps   int64           `json:"bandwidth_up_kbps"`
@@ -42,9 +78,10 @@ type BackupPlan struct {
 // Validate checks a plan before it is stored: the name must be
 // non-empty, there must be at least one source and every source must
 // be an absolute path, exclude and exclude-preset entries must not be
-// blank, the schedule must be a valid six-field cron expression, a
-// time window must have both bounds or neither and each bound must be
-// HH:MM, and all numbers must be non-negative.
+// blank, pre-steps must be well formed (see validatePreSteps), the
+// schedule must be a valid six-field cron expression, a time window
+// must have both bounds or neither and each bound must be HH:MM, and
+// all numbers must be non-negative.
 //
 // The cron expression is required: every plan is scheduled and
 // manual-only runs are not modelled by this table (they would be a
@@ -72,6 +109,9 @@ func (p *BackupPlan) Validate() error {
 			return errors.New("backup plan: exclude preset entries must not be blank")
 		}
 	}
+	if err := p.validatePreSteps(); err != nil {
+		return err
+	}
 	if err := ValidateCron(p.CronExpr); err != nil {
 		return fmt.Errorf("backup plan: invalid cron expression: %w", err)
 	}
@@ -96,4 +136,69 @@ func (p *BackupPlan) Validate() error {
 		return errors.New("backup plan: retention counts must not be negative")
 	}
 	return nil
+}
+
+// validatePreSteps checks the plan's pre-steps: the type must be
+// known, the output file must be a plain file name (it is joined with
+// the run's staging directory), the dump types need a container and
+// no custom command, and the custom type needs a command and may run
+// inside a container or — with an empty container — directly on the
+// host. User is only meaningful with a container. Newlines and NUL
+// bytes are rejected in every field that reaches argv or a log line;
+// the custom command itself may contain newlines (it is passed to
+// sh -c as one argument).
+func (p *BackupPlan) validatePreSteps() error {
+	for i, step := range p.PreSteps {
+		label := fmt.Sprintf("pre-step %d", i)
+		switch step.Type {
+		case PreStepTypePGDumpAll, PreStepTypeMySQL, PreStepTypeMongoDump:
+			if strings.TrimSpace(step.Container) == "" {
+				return fmt.Errorf("backup plan: %s (%s): container is required", label, step.Type)
+			}
+			if step.Command != "" {
+				return fmt.Errorf("backup plan: %s (%s): command is only allowed for the custom type", label, step.Type)
+			}
+		case PreStepTypeCustom:
+			if strings.TrimSpace(step.Command) == "" {
+				return fmt.Errorf("backup plan: %s (custom): command is required", label)
+			}
+			if step.User != "" && strings.TrimSpace(step.Container) == "" {
+				return fmt.Errorf("backup plan: %s (custom): user requires a container", label)
+			}
+		default:
+			return fmt.Errorf("backup plan: %s: unknown type %q", label, step.Type)
+		}
+		if err := checkNoControlChars(label+" container", step.Container); err != nil {
+			return err
+		}
+		if err := checkNoControlChars(label+" user", step.User); err != nil {
+			return err
+		}
+		if err := checkOutputFile(label, step.OutputFile); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkNoControlChars rejects newlines, carriage returns and NUL
+// bytes, which would corrupt argv, log lines or file names.
+func checkNoControlChars(label, value string) error {
+	if strings.ContainsAny(value, "\n\r\x00") {
+		return fmt.Errorf("backup plan: %s must not contain newlines or NUL bytes", label)
+	}
+	return nil
+}
+
+// checkOutputFile requires a plain file name: no path separators, no
+// absolute path, no "." or "..", no control characters. The runner
+// joins it with the staging directory.
+func checkOutputFile(label, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("backup plan: %s: output file is required", label)
+	}
+	if name == "." || name == ".." || filepath.Base(name) != name || filepath.IsAbs(name) {
+		return fmt.Errorf("backup plan: %s: output file %q must be a plain file name", label, name)
+	}
+	return checkNoControlChars(label+" output file", name)
 }

@@ -19,6 +19,7 @@ func (db *DB) migrateBackupPlans() error {
 		sources TEXT NOT NULL DEFAULT '[]',
 		excludes TEXT NOT NULL DEFAULT '[]',
 		exclude_presets TEXT NOT NULL DEFAULT '[]',
+		pre_steps TEXT NOT NULL DEFAULT '[]',
 		cron_expr TEXT NOT NULL DEFAULT '',
 		enabled INTEGER NOT NULL DEFAULT 0,
 		bandwidth_up_kbps INTEGER NOT NULL DEFAULT 0,
@@ -33,7 +34,15 @@ func (db *DB) migrateBackupPlans() error {
 	CREATE INDEX IF NOT EXISTS idx_backup_plans_destination_id ON backup_plans(destination_id);
 	`
 	_, err := db.conn.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+	// pre_steps was added after the initial backup_plans table:
+	// databases created before it get the column here. The error is
+	// ignored when the column already exists, same pattern as the
+	// jobs ALTER statements in database.go.
+	db.conn.Exec(`ALTER TABLE backup_plans ADD COLUMN pre_steps TEXT NOT NULL DEFAULT '[]'`) // ignore error if column already exists
+	return nil
 }
 
 // CreateBackupPlan validates the plan, checks that its destination
@@ -63,16 +72,20 @@ func (db *DB) CreateBackupPlan(p *models.BackupPlan) error {
 	if err != nil {
 		return fmt.Errorf("encode backup plan exclude presets: %w", err)
 	}
+	preSteps, err := marshalPlanPreSteps(p.PreSteps)
+	if err != nil {
+		return fmt.Errorf("encode backup plan pre-steps: %w", err)
+	}
 	retention, err := json.Marshal(p.Retention)
 	if err != nil {
 		return fmt.Errorf("encode backup plan retention: %w", err)
 	}
 	result, err := db.conn.Exec(`
 		INSERT INTO backup_plans (name, destination_id, sources, excludes, exclude_presets,
-		                          cron_expr, enabled, bandwidth_up_kbps, bandwidth_down_kbps,
+		                          pre_steps, cron_expr, enabled, bandwidth_up_kbps, bandwidth_down_kbps,
 		                          window_start, window_end, retention, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.Name, p.DestinationID, sources, excludes, presets,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.Name, p.DestinationID, sources, excludes, presets, preSteps,
 		p.CronExpr, p.Enabled, p.BandwidthUpKbps, p.BandwidthDownKbps,
 		p.WindowStart, p.WindowEnd, retention, p.CreatedAt, p.UpdatedAt)
 	if err != nil {
@@ -109,16 +122,20 @@ func (db *DB) UpdateBackupPlan(p *models.BackupPlan) error {
 	if err != nil {
 		return fmt.Errorf("encode backup plan exclude presets: %w", err)
 	}
+	preSteps, err := marshalPlanPreSteps(p.PreSteps)
+	if err != nil {
+		return fmt.Errorf("encode backup plan pre-steps: %w", err)
+	}
 	retention, err := json.Marshal(p.Retention)
 	if err != nil {
 		return fmt.Errorf("encode backup plan retention: %w", err)
 	}
 	result, err := db.conn.Exec(`
 		UPDATE backup_plans SET name=?, destination_id=?, sources=?, excludes=?, exclude_presets=?,
-		    cron_expr=?, enabled=?, bandwidth_up_kbps=?, bandwidth_down_kbps=?,
+		    pre_steps=?, cron_expr=?, enabled=?, bandwidth_up_kbps=?, bandwidth_down_kbps=?,
 		    window_start=?, window_end=?, retention=?, updated_at=?
 		WHERE id=?`,
-		p.Name, p.DestinationID, sources, excludes, presets,
+		p.Name, p.DestinationID, sources, excludes, presets, preSteps,
 		p.CronExpr, p.Enabled, p.BandwidthUpKbps, p.BandwidthDownKbps,
 		p.WindowStart, p.WindowEnd, retention, p.UpdatedAt, p.ID)
 	if err != nil {
@@ -161,7 +178,7 @@ func isUniqueViolation(err error) bool {
 
 func (db *DB) GetBackupPlan(id int64) (*models.BackupPlan, error) {
 	row := db.conn.QueryRow(`
-		SELECT id, name, destination_id, sources, excludes, exclude_presets,
+		SELECT id, name, destination_id, sources, excludes, exclude_presets, pre_steps,
 		       cron_expr, enabled, bandwidth_up_kbps, bandwidth_down_kbps,
 		       window_start, window_end, retention, created_at, updated_at
 		FROM backup_plans WHERE id = ?`, id)
@@ -177,7 +194,7 @@ func (db *DB) GetBackupPlan(id int64) (*models.BackupPlan, error) {
 
 func (db *DB) ListBackupPlans() ([]models.BackupPlan, error) {
 	rows, err := db.conn.Query(`
-		SELECT id, name, destination_id, sources, excludes, exclude_presets,
+		SELECT id, name, destination_id, sources, excludes, exclude_presets, pre_steps,
 		       cron_expr, enabled, bandwidth_up_kbps, bandwidth_down_kbps,
 		       window_start, window_end, retention, created_at, updated_at
 		FROM backup_plans ORDER BY name ASC`)
@@ -218,8 +235,8 @@ type backupPlanScanner interface {
 
 func scanBackupPlanFields(s backupPlanScanner) (models.BackupPlan, error) {
 	var p models.BackupPlan
-	var sources, excludes, presets, retention []byte
-	err := s.Scan(&p.ID, &p.Name, &p.DestinationID, &sources, &excludes, &presets,
+	var sources, excludes, presets, preSteps, retention []byte
+	err := s.Scan(&p.ID, &p.Name, &p.DestinationID, &sources, &excludes, &presets, &preSteps,
 		&p.CronExpr, &p.Enabled, &p.BandwidthUpKbps, &p.BandwidthDownKbps,
 		&p.WindowStart, &p.WindowEnd, &retention, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
@@ -233,6 +250,9 @@ func scanBackupPlanFields(s backupPlanScanner) (models.BackupPlan, error) {
 	}
 	if err := unmarshalPlanList(presets, &p.ExcludePresets); err != nil {
 		return p, fmt.Errorf("decode backup plan exclude presets: %w", err)
+	}
+	if err := unmarshalPlanPreSteps(preSteps, &p.PreSteps); err != nil {
+		return p, fmt.Errorf("decode backup plan pre-steps: %w", err)
 	}
 	if err := json.Unmarshal(retention, &p.Retention); err != nil {
 		return p, fmt.Errorf("decode backup plan retention: %w", err)
@@ -265,6 +285,27 @@ func unmarshalPlanList(data []byte, out *[]string) error {
 	}
 	if *out == nil {
 		*out = []string{}
+	}
+	return nil
+}
+
+// marshalPlanPreSteps encodes the pre-step list for storage; a nil
+// list is stored as an empty JSON array.
+func marshalPlanPreSteps(steps []models.BackupPreStep) ([]byte, error) {
+	if steps == nil {
+		steps = []models.BackupPreStep{}
+	}
+	return json.Marshal(steps)
+}
+
+// unmarshalPlanPreSteps decodes a stored pre-step list; JSON null
+// decodes to an empty slice.
+func unmarshalPlanPreSteps(data []byte, out *[]models.BackupPreStep) error {
+	if err := json.Unmarshal(data, out); err != nil {
+		return err
+	}
+	if *out == nil {
+		*out = []models.BackupPreStep{}
 	}
 	return nil
 }

@@ -179,6 +179,47 @@ func TestBackupPlanCRUD(t *testing.T) {
 	}
 }
 
+func TestBackupPlanPreStepsRoundTrip(t *testing.T) {
+	db := testutil.TestDB(t)
+
+	p := validBackupPlanRow()
+	p.DestinationID = seedPlanDestination(t, db)
+	p.PreSteps = []models.BackupPreStep{
+		{Type: models.PreStepTypePGDumpAll, Container: "pg", User: "postgres", OutputFile: "pg.sql"},
+		{Type: models.PreStepTypeCustom, Command: "echo dump", OutputFile: "custom.out"},
+	}
+	if err := db.CreateBackupPlan(p); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, err := db.GetBackupPlan(p.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if len(got.PreSteps) != 2 {
+		t.Fatalf("pre-steps = %+v, want 2", got.PreSteps)
+	}
+	if got.PreSteps[0] != (models.BackupPreStep{Type: models.PreStepTypePGDumpAll, Container: "pg", User: "postgres", OutputFile: "pg.sql"}) {
+		t.Fatalf("pre-step 0 = %+v", got.PreSteps[0])
+	}
+	if got.PreSteps[1] != (models.BackupPreStep{Type: models.PreStepTypeCustom, Command: "echo dump", OutputFile: "custom.out"}) {
+		t.Fatalf("pre-step 1 = %+v", got.PreSteps[1])
+	}
+
+	// Clearing pre-steps stores an empty list, not null.
+	got.PreSteps = nil
+	if err := db.UpdateBackupPlan(got); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	cleared, err := db.GetBackupPlan(p.ID)
+	if err != nil {
+		t.Fatalf("Get after clear: %v", err)
+	}
+	if len(cleared.PreSteps) != 0 {
+		t.Fatalf("pre-steps after clear = %+v, want empty", cleared.PreSteps)
+	}
+}
+
 func TestBackupPlanStoreRejectsInvalid(t *testing.T) {
 	db := testutil.TestDB(t)
 

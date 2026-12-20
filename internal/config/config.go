@@ -31,6 +31,11 @@ type Config struct {
 
 type BackupConfig struct {
 	Key string
+	// StagingDir is the base directory for per-run backup staging
+	// directories (database pre-step dumps). Defaults to a
+	// "backup-staging" subdirectory of the data directory.
+	// Override with HERMES_BACKUP_STAGING_DIR.
+	StagingDir string
 }
 
 type FleetConfig struct {
@@ -92,6 +97,7 @@ func newConfig(dataDir string) *Config {
 		Database: DatabaseConfig{Path: filepath.Join(dataDir, "jobs.db")},
 		Logs:     LogsConfig{Directory: filepath.Join(dataDir, "logs")},
 		Scripts:  ScriptsConfig{Directory: filepath.Join(dataDir, "scripts")},
+		Backup:   BackupConfig{StagingDir: filepath.Join(dataDir, "backup-staging")},
 	}
 }
 
@@ -109,6 +115,7 @@ func Load() (*Config, error) {
 		cfg.Database.Path = filepath.Join(absDataDir, "jobs.db")
 		cfg.Logs.Directory = filepath.Join(absDataDir, "logs")
 		cfg.Scripts.Directory = filepath.Join(absDataDir, "scripts")
+		cfg.Backup.StagingDir = filepath.Join(absDataDir, "backup-staging")
 	}
 
 	if envPort := os.Getenv("HERMES_PORT"); envPort != "" {
@@ -151,6 +158,14 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("HERMES_BACKUP_KEY must be at least 32 bytes")
 		}
 		cfg.Backup.Key = envBackupKey
+	}
+	// HERMES_BACKUP_STAGING_DIR is optional: the base directory for
+	// per-run backup staging directories. It must be absolute.
+	if envStaging := os.Getenv("HERMES_BACKUP_STAGING_DIR"); envStaging != "" {
+		if !filepath.IsAbs(envStaging) {
+			return nil, fmt.Errorf("HERMES_BACKUP_STAGING_DIR must be an absolute path")
+		}
+		cfg.Backup.StagingDir = filepath.Clean(envStaging)
 	}
 	if envDomain := os.Getenv("HERMES_DOMAIN_URL"); envDomain != "" {
 		cfg.Server.DomainURL = envDomain

@@ -34,6 +34,18 @@ func TestBackupPlanValidateOK(t *testing.T) {
 		t.Fatalf("Validate full = %v, want nil", err)
 	}
 
+	p.PreSteps = []models.BackupPreStep{
+		{Type: models.PreStepTypePGDumpAll, Container: "pg", OutputFile: "pg.sql"},
+		{Type: models.PreStepTypeMySQL, Container: "mysql", User: "root", OutputFile: "mysql.sql"},
+		{Type: models.PreStepTypeMongoDump, Container: "mongo", OutputFile: "mongo.archive"},
+		{Type: models.PreStepTypeCustom, Container: "app", Command: "echo dump", OutputFile: "app.out"},
+		{Type: models.PreStepTypeCustom, Command: "echo host", OutputFile: "host.out"},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("Validate with pre-steps = %v, want nil", err)
+	}
+	p.PreSteps = nil
+
 	for _, expr := range []string{"@daily", "@hourly", "TZ=UTC 0 0 0 * * *", "CRON_TZ=Europe/Berlin 0 0 0 * * *"} {
 		p.CronExpr = expr
 		if err := p.Validate(); err != nil {
@@ -71,6 +83,39 @@ func TestBackupPlanValidateRejects(t *testing.T) {
 		{"negative keep_weekly", func(p *models.BackupPlan) { p.Retention.KeepWeekly = -1 }, "negative"},
 		{"negative keep_monthly", func(p *models.BackupPlan) { p.Retention.KeepMonthly = -1 }, "negative"},
 		{"negative keep_yearly", func(p *models.BackupPlan) { p.Retention.KeepYearly = -1 }, "negative"},
+		{"pre-step unknown type", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: "sqlite", Container: "db", OutputFile: "x.sql"}}
+		}, "unknown type"},
+		{"pre-step dump without container", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, OutputFile: "x.sql"}}
+		}, "container is required"},
+		{"pre-step dump with command", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypeMySQL, Container: "db", Command: "x", OutputFile: "x.sql"}}
+		}, "only allowed for the custom type"},
+		{"pre-step custom without command", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypeCustom, OutputFile: "x.out"}}
+		}, "command is required"},
+		{"pre-step custom user without container", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypeCustom, User: "root", Command: "x", OutputFile: "x.out"}}
+		}, "user requires a container"},
+		{"pre-step missing output file", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "db"}}
+		}, "output file is required"},
+		{"pre-step output file with path", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "db", OutputFile: "sub/x.sql"}}
+		}, "plain file name"},
+		{"pre-step output file absolute", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "db", OutputFile: "/tmp/x.sql"}}
+		}, "plain file name"},
+		{"pre-step output file dotdot", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "db", OutputFile: ".."}}
+		}, "plain file name"},
+		{"pre-step container newline", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "db\nrm", OutputFile: "x.sql"}}
+		}, "newlines or NUL"},
+		{"pre-step user NUL", func(p *models.BackupPlan) {
+			p.PreSteps = []models.BackupPreStep{{Type: models.PreStepTypePGDumpAll, Container: "db", User: "u\x00", OutputFile: "x.sql"}}
+		}, "newlines or NUL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

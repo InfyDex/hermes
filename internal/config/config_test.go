@@ -219,6 +219,71 @@ func TestLoadBackupKeyValid(t *testing.T) {
 	}
 }
 
+func TestLoadBackupStagingDirDefault(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	if prev, ok := os.LookupEnv("HERMES_BACKUP_STAGING_DIR"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_BACKUP_STAGING_DIR", prev) })
+		os.Unsetenv("HERMES_BACKUP_STAGING_DIR")
+	}
+	if prev, ok := os.LookupEnv("HERMES_DATA_DIR"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_DATA_DIR", prev) })
+		os.Unsetenv("HERMES_DATA_DIR")
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Backup.StagingDir != "/data/backup-staging" {
+		t.Fatalf("Backup.StagingDir = %q, want /data/backup-staging", cfg.Backup.StagingDir)
+	}
+}
+
+func TestLoadBackupStagingDirFollowsDataDir(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	if prev, ok := os.LookupEnv("HERMES_BACKUP_STAGING_DIR"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_BACKUP_STAGING_DIR", prev) })
+		os.Unsetenv("HERMES_BACKUP_STAGING_DIR")
+	}
+	dataDir := t.TempDir()
+	t.Setenv("HERMES_DATA_DIR", dataDir)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := filepath.Join(dataDir, "backup-staging"); cfg.Backup.StagingDir != want {
+		t.Fatalf("Backup.StagingDir = %q, want %q", cfg.Backup.StagingDir, want)
+	}
+}
+
+func TestLoadBackupStagingDirOverride(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	staging := filepath.Join(t.TempDir(), "staging")
+	t.Setenv("HERMES_BACKUP_STAGING_DIR", staging)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Backup.StagingDir != staging {
+		t.Fatalf("Backup.StagingDir = %q, want %q", cfg.Backup.StagingDir, staging)
+	}
+}
+
+func TestLoadBackupStagingDirRelativeRejected(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	t.Setenv("HERMES_BACKUP_STAGING_DIR", "relative-staging")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("expected error for relative HERMES_BACKUP_STAGING_DIR")
+	}
+}
+
 func TestLoadLogRetentionDaysDefault(t *testing.T) {
 	cleanup := testutil.SetTestEnv(t)
 	defer cleanup()
