@@ -27,13 +27,22 @@ func (db *DB) migrateBackups() error {
 	);
 	`
 	_, err := db.conn.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+	// prune was added after the initial backup_destinations table:
+	// databases created before it get the column here, defaulting to
+	// true so an existing destination keeps pruning. The error is
+	// ignored when the column already exists, same pattern as the
+	// backup_plans pre_steps ALTER.
+	db.conn.Exec(`ALTER TABLE backup_destinations ADD COLUMN prune INTEGER NOT NULL DEFAULT 1`) // ignore error if column already exists
+	return nil
 }
 
 func (db *DB) ListBackupDestinations() ([]models.BackupDestination, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, name, type, location, sealed_password, sealed_access_key, sealed_secret_key,
-		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message
+		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message, prune
 		FROM backup_destinations ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
@@ -54,7 +63,7 @@ func (db *DB) ListBackupDestinations() ([]models.BackupDestination, error) {
 func (db *DB) GetBackupDestination(id int64) (*models.BackupDestination, error) {
 	row := db.conn.QueryRow(`
 		SELECT id, name, type, location, sealed_password, sealed_access_key, sealed_secret_key,
-		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message
+		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message, prune
 		FROM backup_destinations WHERE id = ?`, id)
 	d, err := scanBackupDestinationRow(row)
 	if err == sql.ErrNoRows {
@@ -72,6 +81,10 @@ func (db *DB) CreateBackupDestination(d *models.BackupDestination) error {
 		d.CreatedAt = now
 	}
 	d.UpdatedAt = now
+	// prune is deliberately not part of the insert: the column
+	// defaults to true, which is what a new destination gets, and the
+	// model's zero value (false) must not silently turn pruning off.
+	// SetBackupDestinationPrune is what flags an append-only one.
 	result, err := db.conn.Exec(`
 		INSERT INTO backup_destinations (name, type, location, sealed_password, sealed_access_key,
 		                                 sealed_secret_key, region, created_at, updated_at)
@@ -82,11 +95,20 @@ func (db *DB) CreateBackupDestination(d *models.BackupDestination) error {
 		return err
 	}
 	d.ID, err = result.LastInsertId()
-	return err
+	if err != nil {
+		return err
+	}
+	// Report what the row actually got: the column default is true, and
+	// the caller's model still holds its zero value.
+	d.Prune = true
+	return nil
 }
 
 func (db *DB) UpdateBackupDestination(d *models.BackupDestination) error {
 	d.UpdatedAt = time.Now().UTC()
+	// prune is not part of the update either: editing a destination
+	// must not turn pruning off (or on) behind the back of whoever
+	// flagged the repository append-only.
 	_, err := db.conn.Exec(`
 		UPDATE backup_destinations SET name=?, type=?, location=?, sealed_password=?,
 		    sealed_access_key=?, sealed_secret_key=?, region=?, updated_at=?
@@ -142,6 +164,16 @@ func (db *DB) ClearBackupDestinationTestResult(id int64) error {
 	return err
 }
 
+// SetBackupDestinationPrune flags whether the sender may prune this
+// destination's repository with "restic forget --prune". It is true by
+// default; an append-only repository — a Fleet peer repository, phase
+// 4 — is flagged false so a run only marks snapshots as forgotten.
+// The REST API and the web UI do not expose the flag yet.
+func (db *DB) SetBackupDestinationPrune(id int64, prune bool) error {
+	_, err := db.conn.Exec(`UPDATE backup_destinations SET prune=? WHERE id=?`, prune, id)
+	return err
+}
+
 type backupDestinationScanner interface {
 	Scan(dest ...interface{}) error
 }
@@ -150,7 +182,7 @@ func scanBackupDestinationFields(s backupDestinationScanner) (models.BackupDesti
 	var d models.BackupDestination
 	var lastTestAt sql.NullTime
 	err := s.Scan(&d.ID, &d.Name, &d.Type, &d.Location, &d.SealedPassword, &d.SealedAccessKey,
-		&d.SealedSecretKey, &d.Region, &d.CreatedAt, &d.UpdatedAt, &lastTestAt, &d.LastTestOK, &d.LastTestMessage)
+		&d.SealedSecretKey, &d.Region, &d.CreatedAt, &d.UpdatedAt, &lastTestAt, &d.LastTestOK, &d.LastTestMessage, &d.Prune)
 	if err != nil {
 		return d, err
 	}

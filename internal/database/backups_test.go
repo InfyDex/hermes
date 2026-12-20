@@ -238,3 +238,65 @@ func TestBackupMigrationRunsTwiceSafely(t *testing.T) {
 		t.Fatalf("destination lost across migration re-run: %+v", got)
 	}
 }
+
+func TestBackupDestinationPrune(t *testing.T) {
+	db := testutil.TestDB(t)
+
+	d := &models.BackupDestination{
+		Name: "prune", Type: "local", Location: t.TempDir(),
+		// A model built from user input never sets the flag; its zero
+		// value must not turn pruning off.
+		Prune: false,
+	}
+	if err := db.CreateBackupDestination(d); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if !d.Prune {
+		t.Error("Create did not report the stored prune default back")
+	}
+
+	got, err := db.GetBackupDestination(d.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !got.Prune {
+		t.Error("a new destination must default to prune enabled")
+	}
+
+	if err := db.SetBackupDestinationPrune(d.ID, false); err != nil {
+		t.Fatalf("SetBackupDestinationPrune(false): %v", err)
+	}
+	got, err = db.GetBackupDestination(d.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Prune {
+		t.Error("prune stayed enabled after flagging the repository append-only")
+	}
+	list, err := db.ListBackupDestinations()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 1 || list[0].Prune {
+		t.Errorf("List did not read prune back: %+v", list)
+	}
+
+	// Editing a destination keeps the flag: a caller holding a stale
+	// model must not flip it in either direction.
+	edited := models.BackupDestination{
+		ID: d.ID, Name: "prune-renamed", Type: "local", Location: got.Location, Prune: true,
+	}
+	if err := db.UpdateBackupDestination(&edited); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	got, err = db.GetBackupDestination(d.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Prune {
+		t.Error("UpdateBackupDestination flipped prune back on")
+	}
+	if got.Name != "prune-renamed" {
+		t.Errorf("name = %q, want the update to have been applied", got.Name)
+	}
+}

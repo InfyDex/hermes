@@ -31,8 +31,15 @@ func (db *DB) migrateBackupRuns() error {
 	CREATE INDEX IF NOT EXISTS idx_backup_runs_plan_id ON backup_runs(plan_id);
 	CREATE INDEX IF NOT EXISTS idx_backup_runs_status ON backup_runs(status);
 	`
-	_, err := db.conn.Exec(schema)
-	return err
+	if _, err := db.conn.Exec(schema); err != nil {
+		return err
+	}
+	// warning was added after the initial backup_runs table: databases
+	// created before it get the column here. The error is ignored when
+	// the column already exists, same pattern as the backup_plans
+	// pre_steps ALTER.
+	db.conn.Exec(`ALTER TABLE backup_runs ADD COLUMN warning TEXT NOT NULL DEFAULT ''`) // ignore error if column already exists
+	return nil
 }
 
 // CreateBackupRun stores a new run row and sets its ID. The caller sets
@@ -52,14 +59,14 @@ func (db *DB) CreateBackupRun(r *models.BackupRun) error {
 
 // UpdateBackupRun stores the finishing state of a run: when it ended,
 // its final status, the restic snapshot statistics, the duration, the
-// error message and the log path.
+// error message, the non-fatal warning and the log path.
 func (db *DB) UpdateBackupRun(r *models.BackupRun) error {
 	_, err := db.conn.Exec(`
 		UPDATE backup_runs SET finished_at=?, status=?, snapshot_id=?, files_new=?,
-		    files_changed=?, bytes_added=?, bytes_total=?, duration_s=?, error=?, log_path=?
+		    files_changed=?, bytes_added=?, bytes_total=?, duration_s=?, error=?, warning=?, log_path=?
 		WHERE id=?`,
 		r.FinishedAt, r.Status, r.SnapshotID, r.FilesNew,
-		r.FilesChanged, r.BytesAdded, r.BytesTotal, r.DurationS, r.Error, r.LogPath, r.ID)
+		r.FilesChanged, r.BytesAdded, r.BytesTotal, r.DurationS, r.Error, r.Warning, r.LogPath, r.ID)
 	return err
 }
 
@@ -76,7 +83,7 @@ func (db *DB) SetBackupRunLogPath(id int64, path string) error {
 func (db *DB) GetBackupRun(id int64) (*models.BackupRun, error) {
 	row := db.conn.QueryRow(`
 		SELECT id, plan_id, started_at, finished_at, status, snapshot_id,
-		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, log_path
+		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, warning, log_path
 		FROM backup_runs WHERE id = ?`, id)
 	r, err := scanBackupRunRow(row)
 	if err == sql.ErrNoRows {
@@ -93,7 +100,7 @@ func (db *DB) GetBackupRun(id int64) (*models.BackupRun, error) {
 func (db *DB) ListBackupRuns(planID int64, limit int) ([]models.BackupRun, error) {
 	query := `
 		SELECT id, plan_id, started_at, finished_at, status, snapshot_id,
-		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, log_path
+		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, warning, log_path
 		FROM backup_runs WHERE plan_id = ? ORDER BY id DESC`
 	var args []interface{}
 	args = append(args, planID)
@@ -187,7 +194,7 @@ type backupRunScanner interface {
 func scanBackupRunFields(s backupRunScanner) (models.BackupRun, error) {
 	var r models.BackupRun
 	err := s.Scan(&r.ID, &r.PlanID, &r.StartedAt, &r.FinishedAt, &r.Status, &r.SnapshotID,
-		&r.FilesNew, &r.FilesChanged, &r.BytesAdded, &r.BytesTotal, &r.DurationS, &r.Error, &r.LogPath)
+		&r.FilesNew, &r.FilesChanged, &r.BytesAdded, &r.BytesTotal, &r.DurationS, &r.Error, &r.Warning, &r.LogPath)
 	return r, err
 }
 

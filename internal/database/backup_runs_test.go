@@ -372,3 +372,53 @@ func TestBackupRunSurvivesACrash(t *testing.T) {
 		t.Error("a crashed run must not have a finish time")
 	}
 }
+
+func TestBackupRunWarning(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	r := newRunningBackupRun(t, db, planID)
+
+	r.FinishedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+	r.Status = models.BackupRunStatusOK
+	r.Warning = "restic forget: exit status 1"
+	if err := db.UpdateBackupRun(r); err != nil {
+		t.Fatalf("UpdateBackupRun: %v", err)
+	}
+
+	got, err := db.GetBackupRun(r.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got.Status != models.BackupRunStatusOK {
+		t.Errorf("status = %q, want ok", got.Status)
+	}
+	if got.Warning != r.Warning {
+		t.Errorf("warning = %q, want %q", got.Warning, r.Warning)
+	}
+	if got.Error != "" {
+		t.Errorf("error = %q, want empty on a run that only warned", got.Error)
+	}
+
+	list, err := db.ListBackupRuns(planID, 10)
+	if err != nil {
+		t.Fatalf("ListBackupRuns: %v", err)
+	}
+	if len(list) != 1 || list[0].Warning != r.Warning {
+		t.Errorf("ListBackupRuns did not read the warning back: %+v", list)
+	}
+
+	// A run that warns about nothing keeps an empty warning.
+	other := newRunningBackupRun(t, db, planID)
+	other.FinishedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+	other.Status = models.BackupRunStatusOK
+	if err := db.UpdateBackupRun(other); err != nil {
+		t.Fatalf("UpdateBackupRun: %v", err)
+	}
+	got, err = db.GetBackupRun(other.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if got.Warning != "" {
+		t.Errorf("warning = %q, want empty", got.Warning)
+	}
+}

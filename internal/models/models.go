@@ -143,4 +143,11 @@ type BackupDestination struct {
 	LastTestAt      *time.Time `json:"last_test_at,omitempty"`
 	LastTestOK      bool       `json:"last_test_ok"`
 	LastTestMessage string     `json:"last_test_message"`
+	// Prune says the sender may run "restic forget --prune" against
+	// this destination's repository. It defaults to true; a repository
+	// that must not be pruned from the sender — an append-only one,
+	// such as a Fleet peer repository (phase 4) — is stored with it
+	// false, and a run then only marks snapshots as forgotten, leaving
+	// the space they held to whoever is allowed to prune.
+	Prune bool `json:"prune"`
 }
