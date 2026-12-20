@@ -63,11 +63,14 @@ func NewServiceWithRuns(db *database.DB, sealer *Sealer, restic Restic, stagingB
 //     plan's bandwidth limits, with --json so the summary can be
 //     parsed;
 //  3. the staging directory is removed whatever the outcome;
-//  4. a backup_runs row is written (created before the work starts, so
+//  4. when the backup succeeded, the plan's retention policy is applied
+//     with `restic forget` (see applyRetention); a failed forget leaves
+//     the run ok and records the reason as its warning;
+//  5. a backup_runs row is written (created before the work starts, so
 //     a crash still leaves a row, and updated when the run ends) with
-//     the statistics, the duration, the scrubbed error and the log
-//     path;
-//  5. everything that happens is appended to a log file under logsDir.
+//     the statistics, the duration, the scrubbed error, the warning and
+//     the log path;
+//  6. everything that happens is appended to a log file under logsDir.
 //
 // Repository secrets are handed to restic through the environment only
 // and are scrubbed from every error and log line.
@@ -124,7 +127,19 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 		// logged. The caller still gets the original, wrapped error.
 		errMessage = strings.TrimSpace(scrubSecrets(runErr.Error(), repo))
 	}
-	if err := s.finishRun(run, logFile, errMessage, stats); err != nil {
+
+	// Retention only makes sense once the new snapshot is in the
+	// repository, and a failed forget does not undo the backup: the run
+	// stays ok and carries the reason as a warning.
+	warning := ""
+	if runErr == nil {
+		if retErr := s.applyRetention(ctx, plan, destination, repo, logFile); retErr != nil {
+			warning = strings.TrimSpace(scrubSecrets(retErr.Error(), repo))
+			logRunLine(logFile, "warning: retention failed: %s", warning)
+		}
+	}
+
+	if err := s.finishRun(run, logFile, errMessage, warning, stats); err != nil {
 		return run, fmt.Errorf("backup: record run: %w", err)
 	}
 	return run, runErr
@@ -226,9 +241,11 @@ func (s *Service) openRunLog(run *models.BackupRun) (string, *os.File, error) {
 }
 
 // finishRun writes the final state of a run: status, statistics,
-// duration, scrubbed error and log path. errMsg is already scrubbed by
-// the caller and empty for a successful run.
-func (s *Service) finishRun(run *models.BackupRun, logFile *os.File, errMsg string, stats BackupStats) error {
+// duration, scrubbed error, warning and log path. errMsg is already
+// scrubbed by the caller and empty for a successful run; warning is
+// scrubbed too and non-empty only when the run succeeded but a later
+// step, such as retention, did not.
+func (s *Service) finishRun(run *models.BackupRun, logFile *os.File, errMsg, warning string, stats BackupStats) error {
 	finished := time.Now().UTC()
 	run.FinishedAt = sql.NullTime{Time: finished, Valid: true}
 	run.DurationS = finished.Sub(run.StartedAt).Seconds()
@@ -239,6 +256,7 @@ func (s *Service) finishRun(run *models.BackupRun, logFile *os.File, errMsg stri
 		return s.db.UpdateBackupRun(run)
 	}
 	run.Status = models.BackupRunStatusOK
+	run.Warning = warning
 	run.SnapshotID = stats.SnapshotID
 	run.FilesNew = stats.FilesNew
 	run.FilesChanged = stats.FilesChanged
@@ -246,6 +264,9 @@ func (s *Service) finishRun(run *models.BackupRun, logFile *os.File, errMsg stri
 	run.BytesTotal = stats.BytesTotal
 	logRunLine(logFile, "run ok: snapshot %s, %d new / %d changed files, %d bytes added of %d total, %.1fs",
 		run.SnapshotID, run.FilesNew, run.FilesChanged, run.BytesAdded, run.BytesTotal, run.DurationS)
+	if warning != "" {
+		logRunLine(logFile, "run ok with warning: %s", warning)
+	}
 	return s.db.UpdateBackupRun(run)
 }
 

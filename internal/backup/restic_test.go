@@ -310,3 +310,81 @@ func TestResticEnvDoesNotInheritHermesSecrets(t *testing.T) {
 		t.Fatal("PATH missing from restic child env")
 	}
 }
+
+func TestResticForgetPassesArgsAndRepo(t *testing.T) {
+	dir := t.TempDir()
+	bin := writeFakeRestic(t, dir, "0", "")
+	r := backup.Restic{Bin: bin}
+	repo := testRepo()
+
+	stdout, _, err := r.Forget(context.Background(), repo, "forget", "--keep-last", "7", "--prune")
+	if err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	if len(stdout) != 0 {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+
+	argv := readFileOrFatal(t, filepath.Join(dir, "argv"))
+	for _, want := range []string{"forget", "--keep-last", "7", "--prune"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("argv missing %q:\n%s", want, argv)
+		}
+	}
+	assertNoSecrets(t, "argv", argv)
+
+	env := readFileOrFatal(t, filepath.Join(dir, "env"))
+	if !strings.Contains(env, "RESTIC_REPOSITORY="+repo.Location) {
+		t.Errorf("env missing the repository:\n%s", env)
+	}
+	if !strings.Contains(env, "RESTIC_PASSWORD=") {
+		t.Errorf("env missing the repository password:\n%s", env)
+	}
+}
+
+func TestResticForgetFailureScrubsSecrets(t *testing.T) {
+	dir := t.TempDir()
+	// Simulate restic echoing the password back in its error output.
+	bin := writeFakeRestic(t, dir, "1", "Fatal: unable to lock repository (was: "+testPassword+")")
+	r := backup.Restic{Bin: bin}
+
+	_, _, err := r.Forget(context.Background(), testRepo(), "forget", "--keep-last", "7")
+	if err == nil {
+		t.Fatal("expected error from Forget")
+	}
+	msg := err.Error()
+	assertNoSecrets(t, "Forget error", msg)
+	if !strings.Contains(msg, "[redacted]") {
+		t.Fatalf("Forget error not scrubbed: %s", msg)
+	}
+	if !strings.HasPrefix(msg, "restic forget: ") {
+		t.Fatalf("Forget error does not name the command: %s", msg)
+	}
+}
+
+func TestResticForgetTimeoutWrapsContextError(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' \"locking repository...\" >&2\nexec sleep 5\n"
+	bin := filepath.Join(dir, "restic")
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatalf("write fake restic: %v", err)
+	}
+	r := backup.Restic{Bin: bin}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	_, _, err := r.Forget(ctx, testRepo(), "forget", "--keep-last", "7", "--prune")
+	if err == nil {
+		t.Fatal("expected error from Forget")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error does not wrap context.DeadlineExceeded: %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "restic forget: ") {
+		t.Fatalf("error does not name the command: %v", err)
+	}
+	if !strings.Contains(err.Error(), "locking repository") {
+		t.Fatalf("error missing the stderr tail: %v", err)
+	}
+}

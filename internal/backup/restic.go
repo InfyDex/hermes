@@ -136,14 +136,14 @@ const (
 	resticExitWrongPassword  = 12
 )
 
-// stderrTailMax bounds how much of the child's stderr is folded into
+// stderrTailMax bounds how much of the child's output is folded into
 // a message.
 const stderrTailMax = 500
 
-// stderrTail returns the last stderrTailMax runes of stderr with
-// secret values scrubbed.
-func stderrTail(stderr []byte, repo Repo) string {
-	scrubbed := scrubSecrets(string(stderr), repo)
+// scrubbedTail returns the last stderrTailMax runes of the child's
+// output — stderr or stdout — with secret values scrubbed.
+func scrubbedTail(output []byte, repo Repo) string {
+	scrubbed := scrubSecrets(string(output), repo)
 	runes := []rune(scrubbed)
 	if len(runes) > stderrTailMax {
 		runes = runes[len(runes)-stderrTailMax:]
@@ -161,6 +161,23 @@ func (r Restic) run(ctx context.Context, repo Repo, args ...string) ([]byte, []b
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
+// runErr wraps a failed restic call: the subcommand that failed, its
+// scrubbed stderr (or the exit error when restic said nothing) and, when
+// the caller's context fired while restic was still running, the context
+// error. subcommand is the call's first argument, so the message names
+// the command that failed.
+func runErr(ctx context.Context, subcommand string, stderr []byte, err error, repo Repo) error {
+	msg := strings.TrimSpace(string(stderr))
+	if msg == "" {
+		msg = err.Error()
+	}
+	msg = scrubSecrets(msg, repo)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("restic %s: %w: %s", subcommand, ctxErr, msg)
+	}
+	return fmt.Errorf("restic %s: %s", subcommand, msg)
+}
+
 // Backup runs `restic backup` with the given arguments — which must
 // carry the sources plus any --exclude and --limit flags — and returns
 // its stdout and stderr. Callers pass --json and parse the summary
@@ -172,15 +189,19 @@ func (r Restic) Backup(ctx context.Context, repo Repo, args ...string) ([]byte, 
 	if err == nil {
 		return stdout, stderr, nil
 	}
-	msg := strings.TrimSpace(string(stderr))
-	if msg == "" {
-		msg = err.Error()
+	return stdout, stderr, runErr(ctx, "backup", stderr, err, repo)
+}
+
+// Forget runs `restic forget` with the given arguments — the --keep-*
+// flags built by forgetArgs — and returns its stdout and stderr. restic
+// reports what it kept and removed on stdout; failures are reported
+// with the repository secrets scrubbed, like Backup.
+func (r Restic) Forget(ctx context.Context, repo Repo, args ...string) ([]byte, []byte, error) {
+	stdout, stderr, err := r.run(ctx, repo, args...)
+	if err == nil {
+		return stdout, stderr, nil
 	}
-	msg = scrubSecrets(msg, repo)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return stdout, stderr, fmt.Errorf("restic backup: %w: %s", ctxErr, msg)
-	}
-	return stdout, stderr, fmt.Errorf("restic backup: %s", msg)
+	return stdout, stderr, runErr(ctx, "forget", stderr, err, repo)
 }
 
 // Init initialises a new restic repository. If the context expires
@@ -191,15 +212,7 @@ func (r Restic) Init(ctx context.Context, repo Repo) error {
 	if err == nil {
 		return nil
 	}
-	msg := strings.TrimSpace(string(stderr))
-	if msg == "" {
-		msg = err.Error()
-	}
-	msg = scrubSecrets(msg, repo)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("restic init: %w: %s", ctxErr, msg)
-	}
-	return fmt.Errorf("restic init: %s", msg)
+	return runErr(ctx, "init", stderr, err, repo)
 }
 
 // Test checks reachability of the repository by running
@@ -233,7 +246,7 @@ func (r Restic) Test(ctx context.Context, repo Repo) TestResult {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		message = ctxErr.Error()
 	}
-	if tail := stderrTail(stderr, repo); tail != "" {
+	if tail := scrubbedTail(stderr, repo); tail != "" {
 		message += ": " + tail
 	}
 	return TestResult{Outcome: OutcomeUnreachable, Message: message}
