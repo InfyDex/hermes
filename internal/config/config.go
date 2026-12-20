@@ -42,6 +42,10 @@ type BackupConfig struct {
 	// subdirectory of the data directory. Override with
 	// HERMES_BACKUP_CACHE_DIR.
 	CacheDir string
+	// RunRetentionDays deletes backup run records and their log files
+	// older than this many days. Defaults to 90; 0 keeps them forever.
+	// Override with HERMES_BACKUP_RUN_RETENTION_DAYS.
+	RunRetentionDays int
 }
 
 type FleetConfig struct {
@@ -104,8 +108,9 @@ func newConfig(dataDir string) *Config {
 		Logs:     LogsConfig{Directory: filepath.Join(dataDir, "logs")},
 		Scripts:  ScriptsConfig{Directory: filepath.Join(dataDir, "scripts")},
 		Backup: BackupConfig{
-			StagingDir: filepath.Join(dataDir, "backup-staging"),
-			CacheDir:   filepath.Join(dataDir, "backup-cache"),
+			StagingDir:       filepath.Join(dataDir, "backup-staging"),
+			CacheDir:         filepath.Join(dataDir, "backup-cache"),
+			RunRetentionDays: 90,
 		},
 	}
 }
@@ -184,6 +189,19 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("HERMES_BACKUP_CACHE_DIR must be an absolute path")
 		}
 		cfg.Backup.CacheDir = filepath.Clean(envCache)
+	}
+	// HERMES_BACKUP_RUN_RETENTION_DAYS is optional; unset keeps the
+	// default of 90 days. 0 keeps run records and logs forever;
+	// negative and non-numeric values are rejected.
+	if envRunRetention := os.Getenv("HERMES_BACKUP_RUN_RETENTION_DAYS"); envRunRetention != "" {
+		days, err := strconv.Atoi(envRunRetention)
+		if err != nil {
+			return nil, fmt.Errorf("HERMES_BACKUP_RUN_RETENTION_DAYS must be a whole number of days: %w", err)
+		}
+		if days < 0 {
+			return nil, fmt.Errorf("HERMES_BACKUP_RUN_RETENTION_DAYS must not be negative")
+		}
+		cfg.Backup.RunRetentionDays = days
 	}
 	if envDomain := os.Getenv("HERMES_DOMAIN_URL"); envDomain != "" {
 		cfg.Server.DomainURL = envDomain

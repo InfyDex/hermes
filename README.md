@@ -81,6 +81,9 @@ services:
 
       # Optional: Delete execution log files older than N days (0 = keep forever)
       # - HERMES_LOG_RETENTION_DAYS=30
+
+      # Optional: Delete backup run records and logs older than N days (default 90; 0 = keep forever)
+      # - HERMES_BACKUP_RUN_RETENTION_DAYS=90
 ```
 
 **2. Start the server:**
@@ -132,8 +135,11 @@ Hermes uses two authentication methods:
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (the REST API can still list, view and delete; the Web UI hides add/edit/test/init but keeps Delete). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
+| `HERMES_BACKUP_STAGING_DIR` | No | `<data>/backup-staging` | Base directory for the per-run backup staging directories that hold database pre-step dumps. Must be absolute. A run's staging directory is removed after the run; crash leftovers are swept at startup. |
+| `HERMES_BACKUP_CACHE_DIR` | No | `<data>/backup-cache` | Where restic keeps its on-disk cache, so runs do not depend on `HOME` / `XDG_CACHE_HOME`. Must be absolute. |
+| `HERMES_BACKUP_RUN_RETENTION_DAYS` | No | `90` | Delete backup run records and their `backup-<planID>-<runID>.log` files older than N days (`0` = keep forever; negative/non-numeric fail at startup). Sweeps at startup and every 24h; a run that is still running is never deleted. |
 
-See [Backup Guide](docs/backups.md) for destination setup (local and S3), the REST API and the Web UI.
+See [Backup Guide](docs/backups.md) for destination and backup plan setup (local and S3), the REST API and the Web UI.
 
 > **Behavior change — job secrets:** Hermes no longer passes its own secrets (`HERMES_SESSION_SECRET`, `HERMES_BACKUP_KEY`, `HERMES_PASSWORD`, `HERMES_SMTP_PASS`, `HERMES_DISCORD_WEBHOOK_URL`) to executed jobs — even if a job's `env_vars` sets them. Jobs run as the server user and could in principle read the server's environment via `/proc/<server pid>/environ`, so only trusted people should create jobs. Details: [Secrets and scheduled jobs](docs/backups.md#secrets-and-scheduled-jobs).
 

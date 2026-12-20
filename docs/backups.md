@@ -1,8 +1,8 @@
 # Backup Guide
 
-Hermes can store the configuration of [restic](https://restic.net) backup repositories ("destinations"), test that they are reachable, and initialise them. Backups are **optional**: without a backup key the rest of Hermes works exactly as before.
+Hermes stores the configuration of [restic](https://restic.net) backup repositories ("destinations"), tests that they are reachable and initialises them, and schedules backup **plans** that copy files into a destination on a cron schedule — with run history, snapshot retention and log retention. Backups are **optional**: without a backup key the rest of Hermes works exactly as before.
 
-> **Not available yet:** Hermes does not schedule or run backups itself, and there is no restore or repository-browsing feature yet. It manages destination configuration and connectivity only — the actual backup runs are up to you (for example a restic command in a scheduled shell job, or restic run elsewhere against the same repository). Note that scheduled jobs do **not** receive Hermes' secrets — see [Secrets and scheduled jobs](#secrets-and-scheduled-jobs).
+> **Not available yet:** there is no restore or repository-browsing feature — Hermes backs data up but does not bring it back. Note that scheduled jobs do **not** receive Hermes' secrets — see [Secrets and scheduled jobs](#secrets-and-scheduled-jobs).
 
 ## Requirements
 
@@ -60,6 +60,73 @@ S3-compatible backends (MinIO, Wasabi, Backblaze B2, ...) work the same way with
 - **Init** runs `restic init`. It fails if the repository already exists (the restic error is shown, scrubbed).
 - **Delete** removes the destination configuration only; repository data is never touched.
 
+## Backup plans
+
+A plan is a scheduled backup: which paths (sources) to copy to which destination, on which schedule, with an optional daily time window, bandwidth limit, snapshot retention and database pre-steps. Plans are managed through the REST API; creating, updating or deleting a plan re-registers its schedule without a restart.
+
+### Fields
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| `name` | yes | Unique; duplicates are rejected (`409`). |
+| `destination_id` | yes | Must reference an existing destination (`400` otherwise). |
+| `sources` | yes | One or more absolute paths. Cleaned and de-duplicated on save; a source nested inside another is accepted with a warning. |
+| `excludes` | no | Custom restic exclude patterns, passed to restic verbatim. |
+| `exclude_presets` | no | Names of built-in presets (below); each expands to restic exclude patterns. |
+| `pre_steps` | no | Database dumps that run before the backup (below). |
+| `cron_expr` | yes | Six-field cron expression, seconds first: `0 30 2 * * *` = daily at 02:30:00. |
+| `enabled` | no | `false` unschedules the plan. |
+| `bandwidth_up_kbps`, `bandwidth_down_kbps` | no | Passed to restic as `--limit-rate`; `0` = unlimited. |
+| `window_start`, `window_end` | no | `"HH:MM"` daily window; both bounds or neither, both inclusive. A window whose end is earlier than its start crosses midnight (`22:00`–`06:00` covers 22:00 through 06:00 the next morning). |
+| `retention` | no | `keep_last`, `keep_daily`, `keep_weekly`, `keep_monthly`, `keep_yearly`; applied with `restic forget` after a successful run. |
+
+**Sources and mounting.** Source paths are read from the machine running Hermes. In Docker they must be paths mounted into the Hermes container — a Docker volume, a bind mount, or a NAS/network mount passed through as a volume. A source that is not visible inside the container cannot be backed up.
+
+**Daily window.** A scheduled run outside the window is not executed; a `skipped` run is recorded with the reason instead. Manual runs (the run-now endpoint) ignore the window.
+
+**Retention.** After a successful backup Hermes runs `restic forget` with the plan's keep counts. Space is only reclaimed when the destination has its `prune` flag set (`restic forget --prune`); with `prune` off, forget only drops snapshots from the index. A failed forget step does not fail the run — it is recorded as a warning on the run.
+
+### Exclude presets
+
+`GET /api/backups/presets` lists the built-in presets and the patterns each expands to:
+
+| Preset | Skips |
+|--------|-------|
+| `.git-objects` | `.git/objects` directories |
+| `caches` | `.cache` / `Cache` directories |
+| `docker-overlay` | `/var/lib/docker/overlay*` |
+| `logs` | `*.log` files and `logs/` directories |
+| `lost+found` | `lost+found` |
+| `node_modules` | `node_modules` |
+| `thumbnails` | `.thumbnails` / `Thumbnails` directories |
+| `tmp` | `/tmp`, `/var/tmp`, `tmp/` |
+
+### Pre-steps
+
+Pre-steps dump databases before the backup, so live database files are captured in a consistent state. Each dump is written into the run's staging directory, which is added to the plan's sources automatically.
+
+| Type | Runs | Needs |
+|------|------|-------|
+| `pg_dumpall` | `docker exec <container> pg_dumpall` | `container` |
+| `mysql` | `docker exec <container> mysqldump --all-databases` | `container` |
+| `mongodump` | `docker exec <container> mongodump --archive` | `container` |
+| `custom` | the `command` via `sh -c` | `command`; `container` optional — empty runs it directly on the host |
+
+`output_file` is a plain file name inside the staging directory and must be unique across the plan's steps; `user` optionally sets the container user (`docker exec -u`).
+
+> **Security:** the dump types run `docker exec`, which requires `/var/run/docker.sock` mounted into the Hermes container. Mounting the Docker socket gives Hermes root-equivalent control of the host, so only do this where the Hermes administrators are trusted, and give backup-plan editing rights only to trusted people. The `custom` pre-step type executes an arbitrary command — treat plan editing the same way you treat job editing.
+
+### Run history and logs
+
+Every plan execution writes a run record (`running` → `ok`, `failed` or `skipped`) and a log file `backup-<planID>-<runID>.log` in the logs directory. A plan never runs twice at the same time: a second run of a plan that is already running is refused and logged. On startup, runs a crashed process left marked `running` are marked `failed`. `GET /api/backups/runs/{id}` returns the run record plus the last 64 KiB of its log (`log_truncated` says whether more exists); a skipped run has no log file.
+
+### Staging and cache directories
+
+- `HERMES_BACKUP_STAGING_DIR` — base directory for the per-run staging directories that hold pre-step dumps (default: a `backup-staging` subdirectory of the data directory). A run's staging directory is removed whatever the outcome; leftovers from a crash are swept at startup.
+- `HERMES_BACKUP_CACHE_DIR` — where restic keeps its on-disk cache (default: a `backup-cache` subdirectory of the data directory), so a run does not depend on `HOME` or `XDG_CACHE_HOME` being set in the server's environment.
+
+Both must be absolute paths.
+
 ## REST API
 
 All endpoints are under `/api` and require HTTP Basic Auth:
@@ -73,8 +140,17 @@ All endpoints are under `/api` and require HTTP Basic Auth:
 | DELETE | `/api/backups/destinations/{id}` | Delete configuration only (`204`). |
 | POST | `/api/backups/destinations/{id}/test` | Test repository connectivity. |
 | POST | `/api/backups/destinations/{id}/init` | Initialise the repository. |
+| GET | `/api/backups/plans` | List all plans. |
+| POST | `/api/backups/plans` | Create a plan (`201`). |
+| GET | `/api/backups/presets` | List the built-in exclude presets. |
+| GET | `/api/backups/plans/{id}` | Get one plan. |
+| PUT | `/api/backups/plans/{id}` | Update; re-registers the schedule. |
+| DELETE | `/api/backups/plans/{id}` | Delete plan and schedule (`204`). |
+| POST | `/api/backups/plans/{id}/run` | Run now in the background (`202`); ignores the daily window. |
+| GET | `/api/backups/plans/{id}/runs` | The plan's run history (`?limit=`, default 50, max 200). |
+| GET | `/api/backups/runs/{id}` | One run with the last 64 KiB of its log. |
 
-Status codes: `400` validation error, `404` unknown destination, `409` duplicate name (on create or rename), `503` backups disabled (no `HERMES_BACKUP_KEY`). Request bodies are limited to 16 KiB and unknown JSON fields are rejected.
+Status codes: `400` validation error (including a plan whose `destination_id` does not exist), `404` unknown destination, plan or run, `409` duplicate name (destinations and plans, on create or rename), `503` backups disabled (no `HERMES_BACKUP_KEY`). Request bodies are limited to 16 KiB and unknown JSON fields are rejected.
 
 Create a local destination:
 
@@ -107,6 +183,23 @@ curl -u admin:YOUR_PASSWORD -X POST http://localhost:4376/api/backups/destinatio
 
 The JSON responses never contain secrets; they include `last_test_at`, `last_test_ok`, `last_test_message` and the `has_*` flags.
 
+Create a nightly backup plan:
+
+```bash
+curl -u admin:YOUR_PASSWORD -X POST http://localhost:4376/api/backups/plans \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "name": "nightly-home",
+    "destination_id": 1,
+    "sources": ["/srv/data"],
+    "exclude_presets": ["caches", "tmp"],
+    "cron_expr": "0 0 3 * * *",
+    "window_start": "01:00",
+    "window_end": "05:00",
+    "retention": {"keep_daily": 7, "keep_weekly": 4}
+  }'
+```
+
 ## Web UI
 
 Open **Backups** in the navigation (`/backups`) to list destinations with their last-test badge, create and edit destinations, and run test/init/delete from the list. Without `HERMES_BACKUP_KEY` the page explains how to enable backups and keeps only the Delete button working (add, edit, test and init stay hidden).
@@ -114,3 +207,7 @@ Open **Backups** in the navigation (`/backups`) to list destinations with their 
 ## Execution log retention
 
 Related housekeeping setting: `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) deletes execution log files older than the configured number of days. The sweep runs at startup and every 24 hours, removes only `job_<id>_<timestamp>.log` files directly in the logs directory, and never deletes the log of an execution that is still running. Execution records themselves are kept; the log view reports a missing log file gracefully.
+
+## Backup run retention
+
+`HERMES_BACKUP_RUN_RETENTION_DAYS` (default `90`) deletes backup run records and their log files older than the configured number of days; `0` keeps them forever (negative or non-numeric values fail at startup). The sweep runs at startup and every 24 hours, never deletes a run that is still `running`, and also removes orphan `backup-<planID>-<runID>.log` files whose run record no longer exists. Run history older than the cutoff disappears from the API and the run view reports a missing log file gracefully.

@@ -392,3 +392,51 @@ func TestLoadLogRetentionDaysInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadBackupRunRetentionDaysDefault(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	if prev, ok := os.LookupEnv("HERMES_BACKUP_RUN_RETENTION_DAYS"); ok {
+		t.Cleanup(func() { os.Setenv("HERMES_BACKUP_RUN_RETENTION_DAYS", prev) })
+		os.Unsetenv("HERMES_BACKUP_RUN_RETENTION_DAYS")
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Backup.RunRetentionDays != 90 {
+		t.Fatalf("RunRetentionDays = %d, want 90 (default)", cfg.Backup.RunRetentionDays)
+	}
+}
+
+func TestLoadBackupRunRetentionDaysValid(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	t.Cleanup(func() { os.Unsetenv("HERMES_BACKUP_RUN_RETENTION_DAYS") })
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"0", 0}, {"30", 30}} {
+		os.Setenv("HERMES_BACKUP_RUN_RETENTION_DAYS", tc.value)
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load with HERMES_BACKUP_RUN_RETENTION_DAYS=%q: %v", tc.value, err)
+		}
+		if cfg.Backup.RunRetentionDays != tc.want {
+			t.Fatalf("RunRetentionDays = %d, want %d", cfg.Backup.RunRetentionDays, tc.want)
+		}
+	}
+}
+
+func TestLoadBackupRunRetentionDaysInvalid(t *testing.T) {
+	cleanup := testutil.SetTestEnv(t)
+	defer cleanup()
+	t.Cleanup(func() { os.Unsetenv("HERMES_BACKUP_RUN_RETENTION_DAYS") })
+	for _, value := range []string{"-1", "abc", "7.5"} {
+		os.Setenv("HERMES_BACKUP_RUN_RETENTION_DAYS", value)
+		if _, err := config.Load(); err == nil {
+			t.Fatalf("expected error for HERMES_BACKUP_RUN_RETENTION_DAYS=%q", value)
+		}
+	}
+}

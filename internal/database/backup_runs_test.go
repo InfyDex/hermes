@@ -422,3 +422,104 @@ func TestBackupRunWarning(t *testing.T) {
 		t.Errorf("warning = %q, want empty", got.Warning)
 	}
 }
+
+// newBackupRunAt creates a run with the given start time and status.
+// Finished runs get a finish time a minute after they started.
+func newBackupRunAt(t *testing.T, db *database.DB, planID int64, started time.Time, status models.BackupRunStatus) *models.BackupRun {
+	t.Helper()
+	r := &models.BackupRun{
+		PlanID:    planID,
+		StartedAt: started,
+		Status:    status,
+	}
+	if err := db.CreateBackupRun(r); err != nil {
+		t.Fatalf("CreateBackupRun: %v", err)
+	}
+	if status != models.BackupRunStatusRunning {
+		r.FinishedAt = sql.NullTime{Time: started.Add(time.Minute), Valid: true}
+		if err := db.UpdateBackupRun(r); err != nil {
+			t.Fatalf("UpdateBackupRun: %v", err)
+		}
+	}
+	return r
+}
+
+func TestBackupRunListOld(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	cutoff := time.Now().UTC().Add(-90 * 24 * time.Hour)
+
+	// An old running run, two old finished runs and a recent finished
+	// one. The sweep may only touch the finished old ones.
+	oldRunning := newBackupRunAt(t, db, planID, cutoff.Add(-3*time.Hour), models.BackupRunStatusRunning)
+	oldOK := newBackupRunAt(t, db, planID, cutoff.Add(-2*time.Hour), models.BackupRunStatusOK)
+	oldFailed := newBackupRunAt(t, db, planID, cutoff.Add(-time.Hour), models.BackupRunStatusFailed)
+	recent := newBackupRunAt(t, db, planID, time.Now().UTC(), models.BackupRunStatusOK)
+
+	runs, err := db.ListOldBackupRuns(cutoff)
+	if err != nil {
+		t.Fatalf("ListOldBackupRuns: %v", err)
+	}
+	if len(runs) != 2 {
+		t.Fatalf("runs = %d, want 2 (the old finished ones)", len(runs))
+	}
+	if runs[0].ID != oldOK.ID || runs[1].ID != oldFailed.ID {
+		t.Errorf("runs = [%d %d], want [%d %d] (oldest first)",
+			runs[0].ID, runs[1].ID, oldOK.ID, oldFailed.ID)
+	}
+
+	// None of the protected runs is in the result.
+	for _, protected := range []*models.BackupRun{oldRunning, recent} {
+		for _, r := range runs {
+			if r.ID == protected.ID {
+				t.Errorf("run %d (%s, started %v) must not be listed as old",
+					protected.ID, protected.Status, protected.StartedAt)
+			}
+		}
+	}
+}
+
+func TestBackupRunListOldNone(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	newBackupRunAt(t, db, planID, time.Now().UTC(), models.BackupRunStatusOK)
+
+	runs, err := db.ListOldBackupRuns(time.Now().UTC().Add(-90 * 24 * time.Hour))
+	if err != nil {
+		t.Fatalf("ListOldBackupRuns: %v", err)
+	}
+	if len(runs) != 0 {
+		t.Errorf("runs = %d, want 0", len(runs))
+	}
+}
+
+func TestBackupRunDelete(t *testing.T) {
+	db := testutil.TestDB(t)
+	planID := seedBackupRunPlan(t, db, "nightly")
+	other := seedBackupRunPlan(t, db, "weekly")
+	r := newBackupRunAt(t, db, planID, time.Now().UTC(), models.BackupRunStatusOK)
+	keep := newBackupRunAt(t, db, other, time.Now().UTC(), models.BackupRunStatusOK)
+
+	if err := db.DeleteBackupRun(r.ID); err != nil {
+		t.Fatalf("DeleteBackupRun: %v", err)
+	}
+	gone, err := db.GetBackupRun(r.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if gone != nil {
+		t.Errorf("run = %+v, want nil after delete", gone)
+	}
+	kept, err := db.GetBackupRun(keep.ID)
+	if err != nil {
+		t.Fatalf("GetBackupRun: %v", err)
+	}
+	if kept == nil {
+		t.Error("the other plan's run was deleted too")
+	}
+
+	// Deleting a missing id is not an error: the sweep is idempotent.
+	if err := db.DeleteBackupRun(9999); err != nil {
+		t.Fatalf("DeleteBackupRun of a missing id: %v", err)
+	}
+}

@@ -14,7 +14,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 - `cmd/server/` — main entry point; wires config, DB, scheduler, runners, and the web + API handlers.
 - `internal/api/` — REST API handlers (`/api/*`, HTTP Basic Auth).
 - `internal/auth/` — session + Basic Auth middleware and login rate limiting.
-- `internal/backup/` — restic destination management: validation, AES-256-GCM secret sealing (`HERMES_BACKUP_KEY`), repo test/init.
+- `internal/backup/` — restic backups: destination validation and AES-256-GCM secret sealing (`HERMES_BACKUP_KEY`), repo test/init, scheduled backup plans (sources, excludes/presets, pre-steps, window, bandwidth, retention), run history, and run-log retention.
 - `internal/config/` — configuration loading from environment variables.
 - `internal/database/` — SQLite persistence layer.
 - `internal/executor/` — job execution engine.
@@ -35,7 +35,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 - Run in dev with: `CGO_ENABLED=1 HERMES_SESSION_SECRET=<32+ bytes> go run ./cmd/server`. It listens on port `4376` (override with `HERMES_PORT`). `HERMES_SESSION_SECRET` is required (min 32 bytes) — the server refuses to start without it.
 - Auth is HTTP Basic Auth for the REST API; default credentials are `admin` / `admin` (override with `HERMES_USERNAME` / `HERMES_PASSWORD`). The Web UI uses a session cookie via the login page.
 - The Docker runner (`docker` CLI + `/var/run/docker.sock`), Discord, SMTP notifications, and backup destinations are all optional and not needed to exercise the core product; the Shell runner works with no extra setup.
-- Backups are enabled with `HERMES_BACKUP_KEY` (min 32 bytes, e.g. `openssl rand -base64 48`) plus the `restic` binary on PATH; unset key = create/update/test/init rejected (the API can still list/view/delete; the Web UI hides add/edit/test but keeps Delete). `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) sweeps old `job_<id>_<timestamp>.log` files at boot and every 24h (negative/non-numeric values fail `config.Load`). See `docs/backups.md`.
+- Backups are enabled with `HERMES_BACKUP_KEY` (min 32 bytes, e.g. `openssl rand -base64 48`) plus the `restic` binary on PATH; unset key = create/update/test/init rejected (the API can still list/view/delete; the Web UI hides add/edit/test but keeps Delete). `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) sweeps old `job_<id>_<timestamp>.log` files at boot and every 24h (negative/non-numeric values fail `config.Load`). `HERMES_BACKUP_RUN_RETENTION_DAYS` (default `90`, `0` = keep forever) sweeps old backup run records and their `backup-<planID>-<runID>.log` files at boot and every 24h. See `docs/backups.md`.
 
 ### Lint / test
 

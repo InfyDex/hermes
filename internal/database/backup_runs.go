@@ -125,6 +125,39 @@ func (db *DB) ListBackupRuns(planID int64, limit int) ([]models.BackupRun, error
 	return out, rows.Err()
 }
 
+// ListOldBackupRuns returns the runs that started before the cutoff
+// and are no longer running, oldest first. A run still marked "running"
+// is never returned: the retention sweep must not delete the record or
+// the log of a run that may still be writing them.
+func (db *DB) ListOldBackupRuns(cutoff time.Time) ([]models.BackupRun, error) {
+	rows, err := db.conn.Query(`
+		SELECT id, plan_id, started_at, finished_at, status, snapshot_id,
+		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, warning, log_path
+		FROM backup_runs WHERE started_at < ? AND status != ? ORDER BY id`,
+		cutoff, models.BackupRunStatusRunning)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.BackupRun
+	for rows.Next() {
+		r, err := scanBackupRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// DeleteBackupRun removes the run row with the given ID. Deleting a
+// missing ID is not an error: the sweep is idempotent.
+func (db *DB) DeleteBackupRun(id int64) error {
+	_, err := db.conn.Exec(`DELETE FROM backup_runs WHERE id=?`, id)
+	return err
+}
+
 // CountRunningBackupRuns reports how many runs of a plan are still
 // marked "running". A healthy process keeps this at most one per plan;
 // a value above one means earlier runs crashed before finishing.

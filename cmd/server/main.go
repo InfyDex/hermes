@@ -130,6 +130,35 @@ func main() {
 		cfg.Backup.StagingDir, cfg.Logs.Directory,
 		backup.PreStepExecutor{StagingBase: cfg.Backup.StagingDir})
 
+	// Backup run retention: sweep at boot and every 24h while the
+	// server runs, removing old run records and their log files.
+	// HERMES_BACKUP_RUN_RETENTION_DAYS=0 keeps them forever. The sweep
+	// runs after the stale-running mark above, so the runs a crash
+	// left behind are already finished and can be pruned by age.
+	if cfg.Backup.RunRetentionDays > 0 {
+		pruneBackupRuns := func() {
+			removed, err := backupService.PruneRuns(cfg.Backup.RunRetentionDays)
+			if err != nil {
+				log.Printf("Warning: failed to prune old backup runs: %v", err)
+			} else if removed > 0 {
+				log.Printf("Pruned %d old backup runs", removed)
+			}
+		}
+		pruneBackupRuns()
+		go func() {
+			ticker := time.NewTicker(24 * time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					pruneBackupRuns()
+				case <-retentionStop:
+					return
+				}
+			}
+		}()
+	}
+
 	// Backup plans fire through the scheduler: install the runner that
 	// runs them and register the plans that exist when the server
 	// starts. Plans created, updated or deleted later are registered by
