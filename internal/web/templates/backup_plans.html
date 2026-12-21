@@ -1,0 +1,89 @@
+{{ define "content" }}
+<div class="top-bar">
+    <h2>Backup Plans</h2>
+    <div class="actions">
+        <a href="/backups" class="btn">Destinations</a>
+        {{ if not .Disabled }}<a href="/backup-plans/new" class="btn btn-primary">New plan</a>{{ end }}
+    </div>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ if .Disabled }}
+<div class="card" style="border-color:#d29922">
+    <h3 style="color:#f0f6fc;font-size:16px;margin:0 0 8px">Backups are disabled</h3>
+    <p style="color:#8b949e;font-size:14px;margin:0">Set <code>HERMES_BACKUP_KEY</code> (at least 32 bytes) in the Hermes environment and restart the server to manage backup plans. Plans below can still be listed and deleted; creating, editing and running requires the key.</p>
+</div>
+{{ end }}
+
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Plans</h3>
+    </div>
+    {{ if not .Plans }}
+    <div class="empty-state">
+        <p>{{ if .Disabled }}No backup plans configured.{{ else }}No backup plans yet. <a href="/backup-plans/new">Create one</a>.{{ end }}</p>
+    </div>
+    {{ else }}
+    <table>
+        <thead>
+            <tr><th>Name</th><th>Destination</th><th>Sources</th><th>Schedule</th><th>Last run</th><th>Next run</th><th></th></tr>
+        </thead>
+        <tbody>
+        {{ range .Plans }}
+            <tr>
+                <td>
+                    <a href="/backup-plans/{{ .ID }}/runs">{{ .Name }}</a>
+                    {{ if .Enabled }}<span class="badge badge-enabled">enabled</span>{{ else }}<span class="badge badge-disabled">disabled</span>{{ end }}
+                </td>
+                <td>
+                    {{ if .DestinationName }}{{ .DestinationName }}{{ else }}<span style="color:#d29922">destination missing</span>{{ end }}
+                </td>
+                <td title="{{ lines .Sources }}">{{ len .Sources }} path(s)</td>
+                <td><code>{{ .CronExpr }}</code></td>
+                <td>
+                    {{ if .LastRun }}
+                        {{ if eq .LastRun.Status "ok" }}<span class="badge badge-success">ok</span>
+                        {{ else if eq .LastRun.Status "failed" }}<span class="badge badge-failed">failed</span>
+                        {{ else if eq .LastRun.Status "running" }}<span class="badge badge-running">running</span>
+                        {{ else }}<span class="badge badge-disabled">skipped</span>{{ end }}
+                        <span style="color:#8b949e;font-size:12px">{{ formatTimeVal .LastRun.StartedAt }}</span>
+                    {{ else }}
+                        <span style="color:#8b949e;font-size:13px">never run</span>
+                    {{ end }}
+                </td>
+                <td>
+                    {{ if .NextRun }}<span style="font-size:13px">{{ formatTime .NextRun }}</span>{{ else }}<span style="color:#8b949e;font-size:13px">-</span>{{ end }}
+                </td>
+                <td>
+                    <div class="actions">
+                        {{ if not $.Disabled }}
+                        <form method="POST" action="/backup-plans/{{ .ID }}/run" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm">Run now</button>
+                        </form>
+                        <a href="/backup-plans/{{ .ID }}/edit" class="btn btn-sm">Edit</a>
+                        {{ end }}
+                        <a href="/backup-plans/{{ .ID }}/runs" class="btn btn-sm">History</a>
+                        <form method="POST" action="/backup-plans/{{ .ID }}/delete" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                        </form>
+                    </div>
+                </td>
+            </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    {{ end }}
+</div>
+{{ end }}

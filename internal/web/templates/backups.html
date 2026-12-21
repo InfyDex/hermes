@@ -1,7 +1,10 @@
 {{ define "content" }}
 <div class="top-bar">
     <h2>Backup Destinations</h2>
-    <a href="/" class="btn">Back to Dashboard</a>
+    <div class="actions">
+        <a href="/backup-plans" class="btn">Backup plans</a>
+        <a href="/" class="btn">Back to Dashboard</a>
+    </div>
 </div>
 
 {{ if .Notice }}

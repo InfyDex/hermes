@@ -137,9 +137,32 @@ func (w *Web) loadTemplates() {
 				return "disabled"
 			}
 		},
+		"lines": func(ss []string) string {
+			return strings.Join(ss, "\n")
+		},
+		"inList": func(list []string, s string) bool {
+			for _, item := range list {
+				if item == s {
+					return true
+				}
+			}
+			return false
+		},
+		"formatBytes": func(b int64) string {
+			const unit = 1024
+			if b < unit {
+				return fmt.Sprintf("%d B", b)
+			}
+			div, exp := int64(unit), 0
+			for n := b / unit; n >= unit; n /= unit {
+				div *= unit
+				exp++
+			}
+			return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
+		},
 	}
 
-	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups"}
+	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs"}
 	for _, page := range pages {
 		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -315,6 +338,16 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/backups/{id}/delete", w.backupDelete).Methods("POST")
 	r.HandleFunc("/backups/{id}/test", w.backupTest).Methods("POST")
 	r.HandleFunc("/backups/{id}/init", w.backupInit).Methods("POST")
+
+	r.HandleFunc("/backup-plans", w.backupPlansPage).Methods("GET")
+	r.HandleFunc("/backup-plans", w.backupPlanCreate).Methods("POST")
+	r.HandleFunc("/backup-plans/new", w.backupPlanNewPage).Methods("GET")
+	r.HandleFunc("/backup-plans/{id}/edit", w.backupPlanEditPage).Methods("GET")
+	r.HandleFunc("/backup-plans/{id}", w.backupPlanUpdate).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/delete", w.backupPlanDelete).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/run", w.backupPlanRun).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/runs", w.backupPlanRunsPage).Methods("GET")
+	r.HandleFunc("/backup-runs/{id}", w.backupRunPage).Methods("GET")
 }
 
 func (w *Web) dashboard(wr http.ResponseWriter, r *http.Request) {
