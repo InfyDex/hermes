@@ -68,6 +68,9 @@ type Service struct {
 	// TestTimeout bounds Test and Init when the caller's context has
 	// no deadline. Zero or negative means DefaultTestTimeout.
 	TestTimeout time.Duration
+	// RestoreRoot confines API restores; empty falls back to
+	// HERMES_RESTORE_DIR.
+	RestoreRoot string
 
 	// Backup-run support (RunPlan). stagingBase is the base directory
 	// for the per-run staging directories and logsDir is where run log

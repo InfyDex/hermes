@@ -68,6 +68,7 @@ func RegisterBackupRoutes(r *mux.Router, svc *backup.Service) {
 	r.HandleFunc("/backups/destinations/{id}/test", h.test).Methods("POST")
 	r.HandleFunc("/backups/destinations/{id}/init", h.init).Methods("POST")
 	registerBackupSnapshotRoutes(r, svc)
+	registerBackupRestoreRoutes(r, svc)
 }
 
 type backupHandlers struct {
