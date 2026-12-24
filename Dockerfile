@@ -40,6 +40,29 @@ RUN set -eux; \
   rm -f "/tmp/${asset}" /tmp/restic.sha256; \
   restic version
 
+# rest-server for the Fleet receive side of backups, pinned per arch from the
+# release SHA256SUMS:
+# https://github.com/restic/rest-server/releases/download/v0.15.0/SHA256SUMS
+ARG RESTSERVER_VERSION=0.15.0
+ARG RESTSERVER_SHA256_AMD64=822e3d7211077305ec358a8c6548ef46307ae53f71bc6a4a6da72ac53e35e007
+ARG RESTSERVER_SHA256_ARM64=1ed250ee1cc6229ca0d22085616292233d9714d4820bf5e4c37e1b29fc4de8ea
+
+RUN set -eux; \
+  case "${TARGETARCH}" in \
+    amd64) rs_sha="${RESTSERVER_SHA256_AMD64}" ;; \
+    arm64) rs_sha="${RESTSERVER_SHA256_ARM64}" ;; \
+    *) echo "unsupported TARGETARCH: '${TARGETARCH}'" >&2; exit 1 ;; \
+  esac; \
+  dir="rest-server_${RESTSERVER_VERSION}_linux_${TARGETARCH}"; \
+  curl -fsSL --retry 3 -o "/tmp/${dir}.tar.gz" \
+    "https://github.com/restic/rest-server/releases/download/v${RESTSERVER_VERSION}/${dir}.tar.gz"; \
+  echo "${rs_sha}  /tmp/${dir}.tar.gz" > /tmp/rest-server.sha256; \
+  sha256sum -c /tmp/rest-server.sha256; \
+  tar -xzOf "/tmp/${dir}.tar.gz" "${dir}/rest-server" > /usr/local/bin/rest-server; \
+  chmod +x /usr/local/bin/rest-server; \
+  rm -f "/tmp/${dir}.tar.gz" /tmp/rest-server.sha256; \
+  rest-server --version
+
 WORKDIR /app
 COPY --from=builder /build/hermes /app/hermes
 
