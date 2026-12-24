@@ -56,7 +56,7 @@ func TestBuildBackupArgs(t *testing.T) {
 
 func TestParseResticSummary(t *testing.T) {
 	const summary = `{"message_type":"summary","snapshot_id":"ab12cd34","files_new":3,` +
-		`"files_changed":1,"data_added":1024,"data_size":204800}`
+		`"files_changed":1,"data_added":1024,"total_bytes_processed":204800}`
 
 	t.Run("summary line", func(t *testing.T) {
 		stats, ok := parseResticSummary([]byte(summary + "\n"))
@@ -94,7 +94,7 @@ func TestParseResticSummary(t *testing.T) {
 
 	t.Run("last summary wins", func(t *testing.T) {
 		out := summary + "\n" +
-			`{"message_type":"summary","snapshot_id":"ff","files_new":9,"data_size":7}` + "\n"
+			`{"message_type":"summary","snapshot_id":"ff","files_new":9,"total_bytes_processed":7}` + "\n"
 		stats, ok := parseResticSummary([]byte(out))
 		if !ok {
 			t.Fatal("no summary found")

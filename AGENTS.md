@@ -44,6 +44,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 - Run the full test suite with the coverage gate (80%):
   `CGO_ENABLED=1 HERMES_SESSION_SECRET=test-secret-at-least-32-bytes-long ./scripts/check-coverage.sh`
   `HERMES_SESSION_SECRET` must be at least 32 bytes — the same check `config.Load` applies when the server starts. The gate excludes `cmd/server` and `internal/testutil`.
+- Restic integration tests (`internal/backup/restic_integration_test.go`) run against a real restic from `HERMES_TEST_RESTIC_BIN` or PATH and skip without one; use the version pinned in the `Dockerfile`.
 - `go vet ./...` and `go build ./...` are quick sanity checks.
 
 ### Rules

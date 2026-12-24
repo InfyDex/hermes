@@ -321,7 +321,7 @@ type resticSummaryMessage struct {
 	FilesNew     int64  `json:"files_new"`
 	FilesChanged int64  `json:"files_changed"`
 	DataAdded    int64  `json:"data_added"`
-	DataSize     int64  `json:"data_size"`
+	TotalBytes   int64  `json:"total_bytes_processed"`
 }
 
 // summaryScanBuffer bounds one --json line: a summary line is short,
@@ -356,7 +356,7 @@ func parseResticSummary(stdout []byte) (BackupStats, bool) {
 			FilesNew:     msg.FilesNew,
 			FilesChanged: msg.FilesChanged,
 			BytesAdded:   msg.DataAdded,
-			BytesTotal:   msg.DataSize,
+			BytesTotal:   msg.TotalBytes,
 		}
 	}
 	return stats, found

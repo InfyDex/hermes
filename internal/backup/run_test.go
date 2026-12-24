@@ -19,7 +19,7 @@ import (
 
 // runSummaryLine is one restic --json summary line, the only message
 // type carrying the statistics RunPlan records.
-const runSummaryLine = `{"message_type":"summary","snapshot_id":"ab12cd34","files_new":3,"files_changed":1,"data_added":1024,"data_size":204800}`
+const runSummaryLine = `{"message_type":"summary","snapshot_id":"ab12cd34","files_new":3,"files_changed":1,"data_added":1024,"total_bytes_processed":204800}`
 
 // runFixture is everything a RunPlan test needs: a service wired for
 // runs, its database, the staging base, the log directory and the fake
