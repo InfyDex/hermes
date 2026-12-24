@@ -149,6 +149,16 @@ func (db *DB) UpsertPeer(p *models.Peer) error {
 		if existing != nil {
 			p.ID = existing.ID
 			p.CreatedAt = existing.CreatedAt
+			// Keep a merged row's receive repository with the surviving
+			// peer, and drop any the survivor cannot take over.
+			const merged = `(SELECT id FROM peers WHERE node_id = ? AND id != ?)`
+			if _, err := db.conn.Exec(`UPDATE OR IGNORE receive_repos SET peer_id = ? WHERE peer_id IN `+merged,
+				p.ID, p.NodeID, p.ID); err != nil {
+				return err
+			}
+			if _, err := db.conn.Exec(`DELETE FROM receive_repos WHERE peer_id IN `+merged, p.NodeID, p.ID); err != nil {
+				return err
+			}
 			if _, err := db.conn.Exec(`DELETE FROM peers WHERE node_id = ? AND id != ?`, p.NodeID, p.ID); err != nil {
 				return err
 			}
@@ -202,7 +212,10 @@ func (db *DB) DeletePeer(id int64) error {
 	if n == 0 {
 		return fmt.Errorf("peer not found")
 	}
-	return nil
+	// Removing a peer revokes its receive credentials. Its backup data
+	// on disk is left alone.
+	_, err = db.conn.Exec(`DELETE FROM receive_repos WHERE peer_id = ?`, id)
+	return err
 }
 
 type peerScanner interface {

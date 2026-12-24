@@ -1,0 +1,194 @@
+package database
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/hermes-scheduler/hermes/internal/models"
+)
+
+func (db *DB) migrateBackupReceive() error {
+	_, err := db.conn.Exec(`
+	CREATE TABLE IF NOT EXISTS receive_settings (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		enabled INTEGER NOT NULL DEFAULT 0,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE IF NOT EXISTS receive_repos (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		peer_id INTEGER NOT NULL UNIQUE,
+		username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+		repo_name TEXT NOT NULL,
+		quota_bytes INTEGER NOT NULL DEFAULT 0,
+		sealed_rest_password TEXT NOT NULL,
+		sealed_repo_password TEXT NOT NULL DEFAULT '',
+		keep_last INTEGER NOT NULL DEFAULT 0,
+		keep_daily INTEGER NOT NULL DEFAULT 0,
+		keep_weekly INTEGER NOT NULL DEFAULT 0,
+		keep_monthly INTEGER NOT NULL DEFAULT 0,
+		keep_yearly INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	`)
+	return err
+}
+
+// GetReceiveSettings returns the receive settings; a node that never
+// saved any has receiving disabled.
+func (db *DB) GetReceiveSettings() (models.ReceiveSettings, error) {
+	var s models.ReceiveSettings
+	err := db.conn.QueryRow(`SELECT enabled, updated_at FROM receive_settings WHERE id = 1`).
+		Scan(&s.Enabled, &s.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return models.ReceiveSettings{}, nil
+	}
+	return s, err
+}
+
+// SetReceiveEnabled turns receiving backups from peers on or off.
+func (db *DB) SetReceiveEnabled(enabled bool) error {
+	_, err := db.conn.Exec(`
+		INSERT INTO receive_settings (id, enabled, updated_at) VALUES (1, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`,
+		enabled, time.Now().UTC())
+	return err
+}
+
+const receiveRepoColumns = `id, peer_id, username, repo_name, quota_bytes,
+	sealed_rest_password, sealed_repo_password,
+	keep_last, keep_daily, keep_weekly, keep_monthly, keep_yearly, created_at, updated_at`
+
+func scanReceiveRepo(s interface{ Scan(...interface{}) error }) (models.ReceiveRepo, error) {
+	var r models.ReceiveRepo
+	err := s.Scan(&r.ID, &r.PeerID, &r.Username, &r.RepoName, &r.QuotaBytes,
+		&r.SealedRestPassword, &r.SealedRepoPassword,
+		&r.Retention.KeepLast, &r.Retention.KeepDaily, &r.Retention.KeepWeekly,
+		&r.Retention.KeepMonthly, &r.Retention.KeepYearly, &r.CreatedAt, &r.UpdatedAt)
+	return r, err
+}
+
+// ListReceiveRepos returns all receive repositories by user name.
+func (db *DB) ListReceiveRepos() ([]models.ReceiveRepo, error) {
+	rows, err := db.conn.Query(`SELECT ` + receiveRepoColumns + ` FROM receive_repos ORDER BY username ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.ReceiveRepo
+	for rows.Next() {
+		r, err := scanReceiveRepo(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetReceiveRepo returns the repository with the id, or nil.
+func (db *DB) GetReceiveRepo(id int64) (*models.ReceiveRepo, error) {
+	return db.getReceiveRepo(`id = ?`, id)
+}
+
+// GetReceiveRepoByPeer returns the peer's repository, or nil.
+func (db *DB) GetReceiveRepoByPeer(peerID int64) (*models.ReceiveRepo, error) {
+	return db.getReceiveRepo(`peer_id = ?`, peerID)
+}
+
+func (db *DB) getReceiveRepo(where string, arg int64) (*models.ReceiveRepo, error) {
+	r, err := scanReceiveRepo(db.conn.QueryRow(
+		`SELECT `+receiveRepoColumns+` FROM receive_repos WHERE `+where, arg))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// CreateReceiveRepo stores a repository for an existing peer. Each
+// peer has at most one, and user names are unique ignoring case; a
+// collision yields ErrDuplicateName.
+func (db *DB) CreateReceiveRepo(r *models.ReceiveRepo) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	peer, err := db.GetPeer(r.PeerID)
+	if err != nil {
+		return err
+	}
+	if peer == nil {
+		return fmt.Errorf("%w: %d", ErrPeerNotFound, r.PeerID)
+	}
+	now := time.Now().UTC()
+	result, err := db.conn.Exec(`
+		INSERT INTO receive_repos (peer_id, username, repo_name, quota_bytes,
+			sealed_rest_password, sealed_repo_password,
+			keep_last, keep_daily, keep_weekly, keep_monthly, keep_yearly, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.PeerID, r.Username, r.RepoName, r.QuotaBytes, r.SealedRestPassword, r.SealedRepoPassword,
+		r.Retention.KeepLast, r.Retention.KeepDaily, r.Retention.KeepWeekly,
+		r.Retention.KeepMonthly, r.Retention.KeepYearly, now, now)
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: peer %d or user %q already has a receive repository",
+			ErrDuplicateName, r.PeerID, r.Username)
+	}
+	if err != nil {
+		return err
+	}
+	r.CreatedAt, r.UpdatedAt = now, now
+	r.ID, err = result.LastInsertId()
+	return err
+}
+
+// UpdateReceiveRepo replaces the quota, passwords and retention of a
+// repository. The peer, user name and repository name are fixed, since
+// they locate the stored data. An empty SealedRepoPassword withdraws
+// the shared repository password.
+func (db *DB) UpdateReceiveRepo(r *models.ReceiveRepo) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	result, err := db.conn.Exec(`
+		UPDATE receive_repos SET quota_bytes=?, sealed_rest_password=?, sealed_repo_password=?,
+			keep_last=?, keep_daily=?, keep_weekly=?, keep_monthly=?, keep_yearly=?, updated_at=?
+		WHERE id=? AND peer_id=? AND username=? COLLATE BINARY AND repo_name=?`,
+		r.QuotaBytes, r.SealedRestPassword, r.SealedRepoPassword,
+		r.Retention.KeepLast, r.Retention.KeepDaily, r.Retention.KeepWeekly,
+		r.Retention.KeepMonthly, r.Retention.KeepYearly, now,
+		r.ID, r.PeerID, r.Username, r.RepoName)
+	if err != nil {
+		return err
+	}
+	if err := requireReceiveRow(result, r.ID); err != nil {
+		return err
+	}
+	r.UpdatedAt = now
+	return nil
+}
+
+// DeleteReceiveRepo forgets a repository and its credentials. The data
+// on disk is left alone.
+func (db *DB) DeleteReceiveRepo(id int64) error {
+	result, err := db.conn.Exec(`DELETE FROM receive_repos WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return requireReceiveRow(result, id)
+}
+
+func requireReceiveRow(result sql.Result, id int64) error {
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %d", ErrReceiveRepoNotFound, id)
+	}
+	return nil
+}
