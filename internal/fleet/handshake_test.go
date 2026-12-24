@@ -1,8 +1,10 @@
 package fleet_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -56,6 +58,45 @@ func TestHandshakeCannotTakeOverRegisteredPeer(t *testing.T) {
 	}
 	if mgr.AuthenticatePeerSecret("evil-secret") {
 		t.Fatal("attacker secret was stored")
+	}
+}
+
+func TestAddPeerCannotTakeOverRegisteredPeer(t *testing.T) {
+	_, mgr, _ := setupNode(t, "hub")
+	victim := models.FleetPeerPayload{NodeID: "victim", Name: "Victim", Address: "http://victim.test", PeerSecret: "victim-secret"}
+	if _, err := mgr.HandleHandshake(victim); err != nil {
+		t.Fatalf("pair victim: %v", err)
+	}
+
+	// A remote that answers the handshake with the victim's node ID.
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(models.FleetNodeInfo{NodeID: "victim", Name: "Evil"})
+	}))
+	t.Cleanup(evil.Close)
+
+	if _, err := mgr.AddPeer("Evil", evil.URL, "evil-secret"); !errors.Is(err, fleet.ErrPeerConflict) {
+		t.Fatalf("err = %v, want ErrPeerConflict", err)
+	}
+	list, err := mgr.ListPeersResponse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Peers) != 1 || list.Peers[0].Name != "Victim" || list.Peers[0].Address != victim.Address {
+		t.Fatalf("peers changed: %+v", list.Peers)
+	}
+	if !mgr.AuthenticatePeerSecret("victim-secret") || mgr.AuthenticatePeerSecret("evil-secret") {
+		t.Fatal("stored secret changed")
+	}
+
+	// Holding the registered secret, the admin may re-add the peer.
+	for i := 0; i < 2; i++ {
+		peer, err := mgr.AddPeer("Victim", evil.URL, "victim-secret")
+		if err != nil {
+			t.Fatalf("re-add: %v", err)
+		}
+		if peer.ID != list.Peers[0].ID {
+			t.Fatalf("re-add made a new record: %d", peer.ID)
+		}
 	}
 }
 
