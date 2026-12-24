@@ -284,6 +284,15 @@ Each peer gets its own `rest-server` (`--append-only --private-repos`) with its 
 
 The quota is per peer (`rest-server --max-size` limits a whole server instance, hence one each). It counts file and directory sizes, about 1 MB for an empty restic repository, and uploads beyond it are refused. Removing a repository stops its server but keeps the data. Removing a peer removes its repository with it. On Linux the `rest-server` processes are also killed if Hermes itself dies without stopping them.
 
+### Check and prune
+
+Once a day (`HERMES_RECEIVE_CHECK_CRON`, six fields, default `0 0 12 * * *`) the receiving node runs `restic check` on each peer's repository and, if it is sound and the repository has a retention set, `restic forget --prune`. It needs `restic` on PATH. Nothing runs while receiving is off.
+
+- **Only repositories whose password is shared** can be checked or pruned: restic cannot read them otherwise. Others are recorded as `skipped`, so their integrity is not verified here.
+- The result (`ok`, `failed`, `locked` or `skipped`) is stored per peer. A failed check or prune raises a critical alert; a repository locked at every check for over a week raises a warning.
+- restic locks keep a prune and a backup apart. The check waits up to 10 minutes for a running backup, and a Fleet backup waits up to 1 hour for the receiver (`--retry-lock`). Schedule them apart if your repositories take longer to check. Locks left by dead processes are removed with `restic unlock`.
+- A compromised sender cannot delete snapshots, but it can add ones with false timestamps so that keep counts drop the real ones.
+
 ## Execution log retention
 
 Related housekeeping setting: `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) deletes execution log files older than the configured number of days. The sweep runs at startup and every 24 hours, removes only `job_<id>_<timestamp>.log` files directly in the logs directory, and never deletes the log of an execution that is still running. Execution records themselves are kept; the log view reports a missing log file gracefully.

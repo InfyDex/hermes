@@ -48,6 +48,28 @@ type ReceiveRepo struct {
 	UpdatedAt time.Time       `json:"updated_at"`
 }
 
+// Statuses of a receiver-side repository check.
+const (
+	ReceiveCheckOK     = "ok"
+	ReceiveCheckFailed = "failed"
+	// ReceiveCheckLocked means the repository was in use.
+	ReceiveCheckLocked = "locked"
+	// ReceiveCheckSkipped means there was nothing that could be checked.
+	ReceiveCheckSkipped = "skipped"
+)
+
+// ReceiveCheck is the latest check of a received repository.
+type ReceiveCheck struct {
+	RepoID    int64     `json:"repo_id"`
+	PeerID    int64     `json:"peer_id"`
+	Status    string    `json:"status"`
+	Message   string    `json:"message"` // never contains secrets
+	CheckedAt time.Time `json:"checked_at"`
+	// LastOKAt and PrunedAt are zero if it never happened.
+	LastOKAt time.Time `json:"last_ok_at"`
+	PrunedAt time.Time `json:"pruned_at"`
+}
+
 // RepoPath is the repository's slash-separated path below the receive
 // data directory.
 func (r *ReceiveRepo) RepoPath() string {

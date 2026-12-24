@@ -14,7 +14,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 - `cmd/server/` — main entry point; wires config, DB, scheduler, runners, and the web + API handlers.
 - `internal/api/` — REST API handlers (`/api/*`, HTTP Basic Auth).
 - `internal/auth/` — session + Basic Auth middleware and login rate limiting.
-- `internal/backup/` — restic backups: destination validation and AES-256-GCM secret sealing (`HERMES_BACKUP_KEY`), repo test/init, scheduled backup plans (sources, excludes/presets, pre-steps, window, bandwidth, retention), run history, run-log retention, Fleet peer destinations, and the store for repositories received from Fleet peers.
+- `internal/backup/` — restic backups: destination validation and AES-256-GCM secret sealing (`HERMES_BACKUP_KEY`), repo test/init, scheduled backup plans (sources, excludes/presets, pre-steps, window, bandwidth, retention), run history, run-log retention, Fleet peer destinations, and the store, scheduled check and prune for repositories received from Fleet peers.
 - `internal/config/` — configuration loading from environment variables.
 - `internal/database/` — SQLite persistence layer.
 - `internal/executor/` — job execution engine.

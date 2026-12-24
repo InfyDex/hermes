@@ -32,6 +32,15 @@ func (db *DB) migrateBackupReceive() error {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
+	CREATE TABLE IF NOT EXISTS receive_checks (
+		repo_id INTEGER PRIMARY KEY,
+		peer_id INTEGER NOT NULL,
+		status TEXT NOT NULL,
+		message TEXT NOT NULL DEFAULT '',
+		checked_at DATETIME NOT NULL,
+		last_ok_at DATETIME,
+		pruned_at DATETIME
+	);
 	`)
 	if err != nil {
 		return err
@@ -202,4 +211,34 @@ func requireReceiveRow(result sql.Result, id int64) error {
 		return fmt.Errorf("%w: %d", ErrReceiveRepoNotFound, id)
 	}
 	return nil
+}
+
+// SaveReceiveCheck replaces the latest check of a repository.
+func (db *DB) SaveReceiveCheck(c models.ReceiveCheck) error {
+	optional := func(t time.Time) sql.NullTime { return sql.NullTime{Time: t.UTC(), Valid: !t.IsZero()} }
+	_, err := db.conn.Exec(`
+		INSERT OR REPLACE INTO receive_checks
+			(repo_id, peer_id, status, message, checked_at, last_ok_at, pruned_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		c.RepoID, c.PeerID, c.Status, c.Message, c.CheckedAt.UTC(),
+		optional(c.LastOKAt), optional(c.PrunedAt))
+	return err
+}
+
+// GetReceiveCheck returns the latest check of a repository, or nil.
+func (db *DB) GetReceiveCheck(repoID int64) (*models.ReceiveCheck, error) {
+	var c models.ReceiveCheck
+	var lastOK, pruned sql.NullTime
+	err := db.conn.QueryRow(`
+		SELECT repo_id, peer_id, status, message, checked_at, last_ok_at, pruned_at
+		FROM receive_checks WHERE repo_id = ?`, repoID).
+		Scan(&c.RepoID, &c.PeerID, &c.Status, &c.Message, &c.CheckedAt, &lastOK, &pruned)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.LastOKAt, c.PrunedAt = lastOK.Time, pruned.Time
+	return &c, nil
 }

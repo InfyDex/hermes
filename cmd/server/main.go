@@ -208,6 +208,33 @@ func main() {
 		log.Printf("Warning: failed to schedule monitors: %v", err)
 	}
 
+	// Check and prune the repositories received from peers. A shutdown
+	// stops a running restic.
+	receiveCtx, stopReceiveChecks := context.WithCancel(context.Background())
+	receiveChecker := &backup.ReceiveChecker{
+		Store:   db,
+		Sealer:  backupSealer,
+		Restic:  backup.Restic{CacheDir: cfg.Backup.CacheDir},
+		RepoDir: receiveServer.RepoDir,
+		Pruned:  receiveServer.Restart,
+		OnFinished: func(repo models.ReceiveRepo, check models.ReceiveCheck) {
+			name := fmt.Sprintf("#%d", repo.PeerID)
+			if peer, err := db.GetPeer(repo.PeerID); err == nil && peer != nil {
+				name = peer.Name
+			}
+			if result, report := monitor.ReceiveCheckResult(name, repo, check); report {
+				logAlertError(monitors.Report(result))
+			}
+		},
+	}
+	if err := sched.AddMonitor("receive-check", cfg.Receive.CheckCron, true, func() {
+		if err := receiveChecker.Run(receiveCtx); err != nil {
+			log.Printf("Warning: receive check: %v", err)
+		}
+	}); err != nil {
+		log.Fatalf("Invalid HERMES_RECEIVE_CHECK_CRON: %v", err)
+	}
+
 	apiHandler := api.New(db, sched, exec, fleetMgr)
 	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy, cfg.Scripts.Directory, backupService)
 	webHandler.SetMonitors(monitorService)
@@ -261,6 +288,7 @@ func main() {
 		<-sigCh
 		log.Println("Shutting down...")
 		close(retentionStop)
+		stopReceiveChecks()
 		fleetMgr.Stop()
 		sched.Stop()
 		receiveServer.Stop()
