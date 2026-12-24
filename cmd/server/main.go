@@ -258,9 +258,12 @@ func main() {
 		Sealer: backupSealer,
 		BaseURL: backup.ReceiveBaseURL(cfg.Receive.PublicURL, cfg.Server.DomainURL,
 			cfg.Receive.Listen, cfg.Receive.TLSCert != ""),
-		Sync: receiveServer.Sync,
+		Sync:    receiveServer.Sync,
+		RepoDir: receiveServer.RepoDir,
 	}
-	apiRouter.Handle("/fleet/backup/repo", auth.PeerHeartbeatMiddleware(fleetMgr.AuthenticatePeerSecret)(api.FleetReceiveRepo(fleetMgr, provisioner))).Methods("POST")
+	peerOnly := auth.PeerHeartbeatMiddleware(fleetMgr.AuthenticatePeerSecret)
+	apiRouter.Handle("/fleet/backup/repo", peerOnly(api.FleetReceiveRepo(fleetMgr, provisioner))).Methods("POST")
+	apiRouter.Handle("/fleet/backup/status", peerOnly(api.FleetReceiveStatus(fleetMgr, provisioner))).Methods("GET")
 
 	adminAPI := apiRouter.PathPrefix("").Subrouter()
 	adminAPI.Use(auth.BasicAuthMiddleware(&cfg.Auth))

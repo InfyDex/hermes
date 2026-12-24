@@ -71,12 +71,27 @@ func RegisterBackupRoutes(r *mux.Router, svc *backup.Service) {
 	r.HandleFunc("/backups/destinations/{id}", h.delete).Methods("DELETE")
 	r.HandleFunc("/backups/destinations/{id}/test", h.test).Methods("POST")
 	r.HandleFunc("/backups/destinations/{id}/init", h.init).Methods("POST")
+	r.HandleFunc("/backups/destinations/{id}/receive-status", h.receiveStatus).Methods("GET")
 	registerBackupSnapshotRoutes(r, svc)
 	registerBackupRestoreRoutes(r, svc)
 }
 
 type backupHandlers struct {
 	svc *backup.Service
+}
+
+func (h *backupHandlers) receiveStatus(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		jsonError(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	status, err := h.svc.ReceiveStatus(r.Context(), id)
+	if err != nil {
+		backupJSONError(w, err)
+		return
+	}
+	jsonResponse(w, status, http.StatusOK)
 }
 
 func (h *backupHandlers) list(w http.ResponseWriter, r *http.Request) {
