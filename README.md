@@ -19,6 +19,7 @@ Say goodbye to messy host-machine `crontab` files, and manage all your automated
 - **Micro Footprint:** A statically compiled Go binary running inside a ~15MB Alpine Docker container. Drops memory usage to virtually 0 at idle.
 - **Fleet (optional):** Connect multiple Hermes nodes to monitor each other's health, with web/Discord/email alerts on peer offline/online events. [Fleet Setup Guide](docs/fleet-setup.md)
 - **Backups (optional):** Store restic repository destinations (local or S3), test connectivity and initialise repositories from the UI or API. [Backup Guide](docs/backups.md)
+- **Monitoring:** Alerts for overdue backups, full or filling disks, degraded software RAID and failing drives. [Monitoring Guide](docs/monitoring.md)
 
 ---
 

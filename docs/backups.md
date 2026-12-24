@@ -279,6 +279,8 @@ A failed backup run raises a critical alert, and a run with warnings (for exampl
 
 A failed [restore test](#monthly-restore-test) raises its own critical alert, cleared by the next successful test; a skipped test changes nothing. A failed delivery is retried at the next test or server start.
 
+Overdue backups, disks, RAID arrays and drive health are watched by the scheduled checks in the [Monitoring Guide](monitoring.md).
+
 ## Backup run retention
 
 `HERMES_BACKUP_RUN_RETENTION_DAYS` (default `90`) deletes backup run records and their log files older than the configured number of days; `0` keeps them forever (negative or non-numeric values fail at startup). The sweep runs at startup and every 24 hours, never deletes a run that is still `running`, and also removes orphan `backup-<planID>-<runID>.log` files whose run record no longer exists. Run history older than the cutoff disappears from the API and the run view reports a missing log file gracefully.
