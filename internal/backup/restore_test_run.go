@@ -30,21 +30,18 @@ var ErrRestoreTestFailed = errors.New("backup: restore test failed")
 // data and records the outcome. A plan with no snapshot or no file
 // within the sample bounds is recorded as skipped.
 //
-// It returns ErrRunAlreadyRunning, recording nothing, while a run or
-// another restore test of the plan is in progress. A run that starts
-// during a test waits for it, so no scheduled backup is lost.
+// A test may overlap backup runs, but not the retention step of any
+// plan sharing the destination: each waits for the other. A second test
+// of the same plan returns ErrRunAlreadyRunning, and a cancelled ctx
+// returns its error; neither records anything.
 func (s *Service) RunRestoreTest(ctx context.Context, planID int64) (*models.BackupRestoreTest, error) {
 	if s.sealer == nil {
 		return nil, ErrBackupsDisabled
 	}
-	lock := s.restoreTestLock(planID)
-	if !lock.TryLock() {
+	if !s.acquireRestoreTest(planID) {
 		return nil, ErrRunAlreadyRunning
 	}
-	defer lock.Unlock()
-	if s.runInProgress(planID) {
-		return nil, ErrRunAlreadyRunning
-	}
+	defer s.releaseRestoreTest(planID)
 
 	plan, err := s.db.GetBackupPlan(planID)
 	if err != nil {
@@ -53,16 +50,38 @@ func (s *Service) RunRestoreTest(ctx context.Context, planID int64) (*models.Bac
 	if plan == nil {
 		return nil, ErrPlanNotFound
 	}
+	res, err := s.restoreTest(ctx, plan)
+	if s.onRestoreTest != nil && ctx.Err() == nil {
+		s.onRestoreTest(plan, res, err)
+	}
+	return res, err
+}
+
+// OnRestoreTestFinished registers a hook that is called after every
+// restore test of an existing plan that was not cancelled, including one
+// that failed before a result was recorded (the result is nil). It must
+// be set before tests start and should not block.
+func (s *Service) OnRestoreTestFinished(hook func(*models.BackupPlan, *models.BackupRestoreTest, error)) {
+	s.onRestoreTest = hook
+}
+
+// restoreTest is RunRestoreTest for a loaded plan.
+func (s *Service) restoreTest(ctx context.Context, plan *models.BackupPlan) (*models.BackupRestoreTest, error) {
 	repo, err := s.repoForID(plan.DestinationID)
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.db.ListBackupRuns(planID, 0)
+	// Held from before the snapshot is picked, so retention cannot
+	// remove it during the test.
+	lock := s.repoLock(plan.DestinationID)
+	lock.RLock()
+	defer lock.RUnlock()
+	runs, err := s.db.ListBackupRuns(plan.ID, 0)
 	if err != nil {
 		return nil, fmt.Errorf("backup: list runs: %w", err)
 	}
 
-	res := &models.BackupRestoreTest{PlanID: planID, TestedAt: time.Now().UTC()}
+	res := &models.BackupRestoreTest{PlanID: plan.ID, TestedAt: time.Now().UTC()}
 	for _, run := range runs {
 		if run.Status == models.BackupRunStatusOK && run.SnapshotID != "" {
 			res.SnapshotID = run.SnapshotID
@@ -74,9 +93,13 @@ func (s *Service) RunRestoreTest(ctx context.Context, planID int64) (*models.Bac
 	if res.SnapshotID == "" {
 		res.Status, res.Error = models.RestoreTestSkipped, "no snapshot to test"
 	} else {
-		ctx, cancel := context.WithTimeout(ctx, restoreTestTimeout)
+		sampleCtx, cancel := context.WithTimeout(ctx, restoreTestTimeout)
 		defer cancel()
-		testErr = s.verifySample(ctx, repo, res)
+		testErr = s.verifySample(sampleCtx, repo, res)
+		// An interrupted test says nothing about the backup.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		switch {
 		case testErr != nil:
 			res.Status = models.RestoreTestFailed
@@ -135,30 +158,36 @@ func (c *byteCounter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// restoreTestLock returns the lock a restore test of the plan holds.
-func (s *Service) restoreTestLock(planID int64) *sync.Mutex {
+// acquireRestoreTest marks a restore test of the plan as in flight.
+func (s *Service) acquireRestoreTest(planID int64) bool {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
-	if s.testLocks == nil {
-		s.testLocks = make(map[int64]*sync.Mutex)
+	if s.testing == nil {
+		s.testing = make(map[int64]bool)
 	}
-	if s.testLocks[planID] == nil {
-		s.testLocks[planID] = &sync.Mutex{}
+	if s.testing[planID] {
+		return false
 	}
-	return s.testLocks[planID]
+	s.testing[planID] = true
+	return true
 }
 
-func (s *Service) runInProgress(planID int64) bool {
+func (s *Service) releaseRestoreTest(planID int64) {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
-	return s.runLocks[planID]
+	delete(s.testing, planID)
 }
 
-// waitRestoreTest blocks until no restore test of the plan is running.
-// The caller has already marked the plan as running, so no new test
-// starts afterwards.
-func (s *Service) waitRestoreTest(planID int64) {
-	lock := s.restoreTestLock(planID)
-	lock.Lock()
-	lock.Unlock() //nolint:staticcheck // empty critical section: only wait
+// repoLock returns the lock of a destination's repository: restore
+// tests share it, retention holds it exclusively.
+func (s *Service) repoLock(destinationID int64) *sync.RWMutex {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.repoLocks == nil {
+		s.repoLocks = make(map[int64]*sync.RWMutex)
+	}
+	if s.repoLocks[destinationID] == nil {
+		s.repoLocks[destinationID] = &sync.RWMutex{}
+	}
+	return s.repoLocks[destinationID]
 }

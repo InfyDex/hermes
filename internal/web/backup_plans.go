@@ -296,13 +296,20 @@ func (w *Web) backupPlanRunsPage(wr http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []models.BackupRun{}
 	}
+	restoreTest, err := w.db.LatestBackupRestoreTest(id)
+	if err != nil {
+		log.Printf("web: get restore test of plan %d: %v", id, err)
+		http.Error(wr, "failed to load restore test", http.StatusInternalServerError)
+		return
+	}
 	w.renderPage(wr, r, "backup_plan_runs", map[string]interface{}{
-		"Title":    "Runs of " + plan.Name,
-		"Plan":     plan,
-		"Runs":     runs,
-		"Disabled": !w.backup.Enabled(),
-		"Error":    r.URL.Query().Get("error"),
-		"Notice":   r.URL.Query().Get("notice"),
+		"Title":       "Runs of " + plan.Name,
+		"Plan":        plan,
+		"Runs":        runs,
+		"RestoreTest": restoreTest,
+		"Disabled":    !w.backup.Enabled(),
+		"Error":       r.URL.Query().Get("error"),
+		"Notice":      r.URL.Query().Get("notice"),
 	})
 }
 
@@ -439,6 +446,7 @@ func (w *Web) backupPlanInputFromForm(r *http.Request) (*models.BackupPlan, stri
 		WindowStart:    strings.TrimSpace(r.FormValue("window_start")),
 		WindowEnd:      strings.TrimSpace(r.FormValue("window_end")),
 		Enabled:        r.FormValue("enabled") == "on",
+		RestoreTest:    r.FormValue("restore_test") == "on",
 		ExcludePresets: r.Form["exclude_presets"],
 		Sources:        splitBackupFormLines(r.FormValue("sources")),
 		Excludes:       splitBackupFormLines(r.FormValue("excludes")),

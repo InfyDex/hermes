@@ -6,6 +6,8 @@ import (
 	"log"
 	"time"
 
+	"github.com/robfig/cron/v3"
+
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
@@ -15,7 +17,12 @@ import (
 // scheduler only decides when a run is due.
 type BackupRunner interface {
 	RunPlanScheduled(ctx context.Context, planID int64) (*models.BackupRun, error)
+	RunRestoreTest(ctx context.Context, planID int64) (*models.BackupRestoreTest, error)
 }
+
+// RestoreTestCron is when the restore tests of the plans that opted in
+// fire: 04:00 server time on the first day of every month.
+const RestoreTestCron = "0 0 4 1 * *"
 
 // ErrNoBackupRunner is returned when a backup plan is scheduled before
 // a runner was installed with SetBackupRunner.
@@ -54,31 +61,35 @@ func (s *Scheduler) ScheduleBackupPlans() error {
 	return nil
 }
 
-// AddBackupPlan schedules a backup plan, replacing the entry it may
-// already have: call it after a plan is created or updated, and with a
-// disabled plan to unschedule it. A plan whose cron expression is
-// invalid is not scheduled and its error is returned.
+// AddBackupPlan schedules a backup plan and, when the plan asks for it,
+// its monthly restore test, replacing the entries it may already have:
+// call it after a plan is created or updated, and with a disabled plan
+// to unschedule it. A plan whose cron expression is invalid is not
+// scheduled and its error is returned.
 func (s *Scheduler) AddBackupPlan(plan *models.BackupPlan) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entryID, ok := s.planEntries[plan.ID]; ok {
-		s.cron.Remove(entryID)
-		delete(s.planEntries, plan.ID)
-	}
+	s.removeBackupPlanLocked(plan.ID)
 	if !plan.Enabled {
 		return nil
 	}
 	return s.addBackupPlanLocked(plan)
 }
 
-// RemoveBackupPlan unschedules a backup plan: call it when a plan is
-// deleted or disabled.
+// RemoveBackupPlan unschedules a backup plan and its restore test: call
+// it when a plan is deleted or disabled.
 func (s *Scheduler) RemoveBackupPlan(planID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entryID, ok := s.planEntries[planID]; ok {
-		s.cron.Remove(entryID)
-		delete(s.planEntries, planID)
+	s.removeBackupPlanLocked(planID)
+}
+
+func (s *Scheduler) removeBackupPlanLocked(planID int64) {
+	for _, entries := range []map[int64]cron.EntryID{s.planEntries, s.testEntries} {
+		if entryID, ok := entries[planID]; ok {
+			s.cron.Remove(entryID)
+			delete(entries, planID)
+		}
 	}
 }
 
@@ -123,7 +134,48 @@ func (s *Scheduler) addBackupPlanLocked(plan *models.BackupPlan) error {
 	}
 	s.planEntries[plan.ID] = entryID
 	log.Printf("Scheduled backup plan %d (%s): %s", plan.ID, plan.Name, plan.CronExpr)
+	if !planCopy.RestoreTest {
+		return nil
+	}
+	testID, err := s.cron.AddFunc(RestoreTestCron, func() {
+		s.fireRestoreTest(planCopy.ID)
+	})
+	if err != nil {
+		return err
+	}
+	s.testEntries[planCopy.ID] = testID
 	return nil
+}
+
+// fireRestoreTest is the cron callback of one plan's restore test. Like
+// fireBackupPlan it re-reads the plan first.
+func (s *Scheduler) fireRestoreTest(planID int64) {
+	plan, err := s.db.GetBackupPlan(planID)
+	if err != nil {
+		log.Printf("Restore test of backup plan %d: load failed: %v", planID, err)
+		return
+	}
+	if plan == nil {
+		s.RemoveBackupPlan(planID)
+		return
+	}
+	if !plan.Enabled || !plan.RestoreTest {
+		return
+	}
+	s.mu.Lock()
+	runner := s.backup
+	s.mu.Unlock()
+	if runner == nil {
+		log.Printf("Restore test of backup plan %d (%s): %v", plan.ID, plan.Name, ErrNoBackupRunner)
+		return
+	}
+	res, err := runner.RunRestoreTest(context.Background(), plan.ID)
+	switch {
+	case err != nil:
+		log.Printf("Restore test of backup plan %d (%s): %v", plan.ID, plan.Name, err)
+	case res != nil:
+		log.Printf("Restore test of backup plan %d (%s): %s, %d files", plan.ID, plan.Name, res.Status, res.Files)
+	}
 }
 
 // fireBackupPlan is the cron callback of one backup plan. The plan is

@@ -113,8 +113,10 @@ func TestRestoreTestDuringBackupRun(t *testing.T) {
 	if !waitForFile(t, filepath.Join(dir, "entered"), 10*time.Second) {
 		t.Fatal("run never reached restic")
 	}
+	// Backing up and reading do not exclude each other: the test is not
+	// lost because a run is in progress.
 	got, err := f.svc.RunRestoreTest(context.Background(), plan.ID)
-	if got != nil || !errors.Is(err, backup.ErrRunAlreadyRunning) {
+	if err != nil || got == nil || got.Status != models.RestoreTestSkipped {
 		t.Errorf("test during run = %+v, %v", got, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
@@ -129,8 +131,17 @@ func TestBackupRunWaitsForRestoreTest(t *testing.T) {
 	dir := t.TempDir()
 	dump := ": > \"" + dir + "/entered\"; while [ ! -f \"" + dir + "/release\" ]; do sleep 0.05; done; printf hello"
 	f := newRunFixture(t, dir, sampleRestic(t, dir, dump))
-	plan := seedRunPlan(t, f, func(p *models.BackupPlan) { p.Sources = []string{dir} })
+	plan := seedRunPlan(t, f, func(p *models.BackupPlan) {
+		p.Sources = []string{dir}
+		p.Retention.KeepLast = 1
+	})
 	seedSnapshotRun(t, f, plan.ID)
+	// A second plan on the same destination: its retention must wait too.
+	other := *plan
+	other.ID, other.Name = 0, "other"
+	if err := f.db.CreateBackupPlan(&other); err != nil {
+		t.Fatal(err)
+	}
 	tested := make(chan error, 1)
 	go func() {
 		_, err := f.svc.RunRestoreTest(context.Background(), plan.ID)
@@ -142,15 +153,17 @@ func TestBackupRunWaitsForRestoreTest(t *testing.T) {
 	if _, err := f.svc.RunRestoreTest(context.Background(), plan.ID); !errors.Is(err, backup.ErrRunAlreadyRunning) {
 		t.Errorf("second test: %v", err)
 	}
-	ran := make(chan error, 1)
-	go func() {
-		_, err := f.svc.RunPlan(context.Background(), plan.ID)
-		ran <- err
-	}()
+	ran := make(chan error, 2)
+	for _, id := range []int64{plan.ID, other.ID} {
+		go func(id int64) {
+			_, err := f.svc.RunPlan(context.Background(), id)
+			ran <- err
+		}(id)
+	}
 	select {
 	case err := <-ran:
 		t.Fatalf("run did not wait for the test: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(500 * time.Millisecond):
 	}
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -158,7 +171,54 @@ func TestBackupRunWaitsForRestoreTest(t *testing.T) {
 	if err := <-tested; err != nil {
 		t.Errorf("test: %v", err)
 	}
-	if err := <-ran; err != nil {
-		t.Errorf("run: %v", err)
+	for i := 0; i < 2; i++ {
+		if err := <-ran; err != nil {
+			t.Errorf("run: %v", err)
+		}
+	}
+}
+
+func TestRestoreTestCancelledIsNotRecorded(t *testing.T) {
+	dir := t.TempDir()
+	dump := ": > \"" + dir + "/entered\"; exec sleep 30"
+	f := newRunFixture(t, dir, sampleRestic(t, dir, dump))
+	plan := seedRunPlan(t, f, nil)
+	seedSnapshotRun(t, f, plan.ID)
+	hooked := 0
+	f.svc.OnRestoreTestFinished(func(*models.BackupPlan, *models.BackupRestoreTest, error) { hooked++ })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.svc.RunRestoreTest(ctx, plan.ID)
+		done <- err
+	}()
+	if !waitForFile(t, filepath.Join(dir, "entered"), 10*time.Second) {
+		t.Fatal("test never reached dump")
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if last, err := f.db.LatestBackupRestoreTest(plan.ID); err != nil || last != nil {
+		t.Errorf("recorded = %+v, %v", last, err)
+	}
+	if hooked != 0 {
+		t.Errorf("hook called %d times", hooked)
+	}
+}
+
+func TestRestoreTestHook(t *testing.T) {
+	dir := t.TempDir()
+	f := newRunFixture(t, dir, sampleRestic(t, dir, "printf hi"))
+	plan := seedRunPlan(t, f, nil)
+	seedSnapshotRun(t, f, plan.ID)
+	var got *models.BackupRestoreTest
+	f.svc.OnRestoreTestFinished(func(_ *models.BackupPlan, res *models.BackupRestoreTest, _ error) { got = res })
+	if _, err := f.svc.RunRestoreTest(context.Background(), plan.ID); !errors.Is(err, backup.ErrRestoreTestFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	if got == nil || got.Status != models.RestoreTestFailed {
+		t.Errorf("hook result = %+v", got)
 	}
 }

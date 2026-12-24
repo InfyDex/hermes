@@ -47,6 +47,35 @@ func RegisterBackupPlanRoutes(r *mux.Router, db *database.DB, svc *backup.Servic
 	r.HandleFunc("/backups/plans/{id}/run", h.runPlan).Methods("POST")
 	r.HandleFunc("/backups/plans/{id}/runs", h.listRuns).Methods("GET")
 	r.HandleFunc("/backups/runs/{id}", h.getRun).Methods("GET")
+	r.HandleFunc("/backups/plans/{id}/restore-test", h.getRestoreTest).Methods("GET")
+}
+
+// getRestoreTest returns the latest restore test of a plan.
+func (h *backupPlanHandlers) getRestoreTest(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		jsonError(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	plan, err := h.db.GetBackupPlan(id)
+	if err != nil {
+		backupPlanJSONError(w, err)
+		return
+	}
+	if plan == nil {
+		jsonError(w, "not found", http.StatusNotFound)
+		return
+	}
+	test, err := h.db.LatestBackupRestoreTest(id)
+	if err != nil {
+		backupPlanJSONError(w, err)
+		return
+	}
+	if test == nil {
+		jsonError(w, "not found", http.StatusNotFound)
+		return
+	}
+	jsonResponse(w, test, http.StatusOK)
 }
 
 type backupPlanHandlers struct {

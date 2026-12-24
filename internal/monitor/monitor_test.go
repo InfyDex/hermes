@@ -153,6 +153,53 @@ type fakeBackups struct {
 	plans            []models.BackupPlan
 	runs             map[int64][]models.BackupRun
 	plansErr, runErr error
+	tests            map[int64]*models.BackupRestoreTest
+	testErr          error
+}
+
+func (f fakeBackups) LatestBackupRestoreTest(id int64) (*models.BackupRestoreTest, error) {
+	return f.tests[id], f.testErr
+}
+
+func TestRestoreTestAlerts(t *testing.T) {
+	plan := &models.BackupPlan{ID: 7, Name: "n", Enabled: true, RestoreTest: true}
+	test := func(status string) *models.BackupRestoreTest {
+		return &models.BackupRestoreTest{Status: status, Error: "secret-text"}
+	}
+	a := &fakeAlerter{}
+	m := New(newDB(t), a)
+	store := fakeBackups{
+		plans: []models.BackupPlan{*plan},
+		tests: map[int64]*models.BackupRestoreTest{7: test(models.RestoreTestFailed)},
+	}
+	for i := 0; i < 2; i++ { // alerts on the change only
+		if err := m.Evaluate(context.Background(), BackupRuns{Store: store}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(a.delivered) != 1 || strings.Contains(a.delivered[0], "secret-text") {
+		t.Fatalf("delivered %q", a.delivered)
+	}
+	if _, report := RestoreTestResult(plan, test(models.RestoreTestSkipped), nil); report {
+		t.Error("a skipped test was reported")
+	}
+	for _, c := range []struct {
+		res  *models.BackupRestoreTest
+		err  error
+		want Level
+	}{
+		{test(models.RestoreTestOK), nil, OK},
+		{test(models.RestoreTestFailed), errors.New("x"), Crit},
+		{nil, errors.New("x"), Crit},
+	} {
+		if r, report := RestoreTestResult(plan, c.res, c.err); !report || r.Level != c.want {
+			t.Errorf("result = %+v, %v; want %s", r, report, c.want)
+		}
+	}
+	store.testErr = sql.ErrConnDone
+	if err := m.Evaluate(context.Background(), BackupRuns{Store: store}); !errors.Is(err, sql.ErrConnDone) {
+		t.Errorf("Evaluate = %v, want ErrConnDone", err)
+	}
 }
 
 func (f fakeBackups) ListBackupPlans() ([]models.BackupPlan, error) { return f.plans, f.plansErr }

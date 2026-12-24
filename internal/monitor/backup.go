@@ -31,15 +31,38 @@ func BackupRunResult(plan *models.BackupPlan, run *models.BackupRun, runErr erro
 	return r
 }
 
+// RestoreTestResult is the result of a finished restore test of plan. A
+// nil test with an error means it failed before a result was recorded.
+// A skipped test proves nothing either way, so report is false. As in
+// BackupRunResult, error texts are left out.
+func RestoreTestResult(plan *models.BackupPlan, test *models.BackupRestoreTest, testErr error) (r Result, report bool) {
+	r = Result{
+		Key:  fmt.Sprintf("backup-plan:%d:restore-test", plan.ID),
+		Name: fmt.Sprintf("Restore test of %q", plan.Name),
+	}
+	switch {
+	case test == nil && testErr != nil:
+		r.Level, r.Message = Crit, "The restore test could not be run. See the server log."
+	case test == nil || test.Status == models.RestoreTestSkipped:
+		return r, false
+	case test.Status == models.RestoreTestFailed:
+		r.Level, r.Message = Crit, "The restore test failed. See the plan history."
+	default:
+		r.Level, r.Message = OK, "The restore test succeeded."
+	}
+	return r, true
+}
+
 // BackupStore is the data BackupRuns reads.
 type BackupStore interface {
 	ListBackupPlans() ([]models.BackupPlan, error)
 	ListBackupRuns(planID int64, limit int) ([]models.BackupRun, error)
+	LatestBackupRestoreTest(planID int64) (*models.BackupRestoreTest, error)
 }
 
 // BackupRuns reports the enabled plans whose latest finished run failed
-// or had warnings, such as a run interrupted by a crash. It never
-// reports ok: only a finished run proves a recovery, because a backup
+// or had warnings, such as a run interrupted by a crash, or whose latest
+// restore test failed. It never reports ok: only a finished run proves a recovery, because a backup
 // that could not be started leaves no run behind.
 type BackupRuns struct {
 	Store BackupStore
@@ -68,6 +91,16 @@ func (c BackupRuns) Run(context.Context) ([]Result, error) {
 				results = append(results, r)
 			}
 			break
+		}
+		if !plans[i].RestoreTest {
+			continue
+		}
+		test, err := c.Store.LatestBackupRestoreTest(plans[i].ID)
+		if err != nil {
+			return results, fmt.Errorf("monitor: get restore test: %w", err)
+		}
+		if r, report := RestoreTestResult(&plans[i], test, nil); report && r.Level != OK {
+			results = append(results, r)
 		}
 	}
 	return results, nil

@@ -72,6 +72,7 @@ type BackupPlan struct {
 	WindowStart       string          `json:"window_start"` // "HH:MM", empty = no window
 	WindowEnd         string          `json:"window_end"`   // "HH:MM", empty = no window
 	Retention         BackupRetention `json:"retention"`
+	RestoreTest       bool            `json:"restore_test"` // monthly restore test
 	CreatedAt         time.Time       `json:"created_at"`
 	UpdatedAt         time.Time       `json:"updated_at"`
 }

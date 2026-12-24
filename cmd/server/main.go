@@ -184,6 +184,11 @@ func main() {
 		result := monitor.BackupRunResult(plan, run, runErr)
 		go func() { logAlertError(monitors.Report(result)) }()
 	})
+	backupService.OnRestoreTestFinished(func(plan *models.BackupPlan, test *models.BackupRestoreTest, testErr error) {
+		if result, report := monitor.RestoreTestResult(plan, test, testErr); report {
+			go func() { logAlertError(monitors.Report(result)) }()
+		}
+	})
 	go func() { logAlertError(monitors.Evaluate(context.Background(), monitor.BackupRuns{Store: db})) }()
 
 	// Backup plans fire through the scheduler: install the runner that
