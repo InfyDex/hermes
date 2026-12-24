@@ -65,7 +65,9 @@ func NewServiceWithRuns(db *database.DB, sealer *Sealer, restic Restic, stagingB
 //  3. the staging directory is removed whatever the outcome;
 //  4. when the backup succeeded, the plan's retention policy is applied
 //     with `restic forget` (see applyRetention); a failed forget leaves
-//     the run ok and records the reason as its warning;
+//     the run ok and records the reason as its warning. A backup that
+//     saved a snapshot but could not read some source files (restic
+//     exit status 3) counts as succeeded, with that as a warning;
 //  5. a backup_runs row is written (created before the work starts, so
 //     a crash still leaves a row, and updated when the run ends) with
 //     the statistics, the duration, the scrubbed error, the warning and
@@ -119,7 +121,7 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 	logRunLine(logFile, "plan %q started (destination %q, sources %d, pre-steps %d)",
 		plan.Name, destination.Location, len(plan.Sources), len(plan.PreSteps))
 
-	stats, runErr := s.executePlan(ctx, plan, repo, logFile)
+	stats, warning, runErr := s.executePlan(ctx, plan, repo, logFile)
 	errMessage := ""
 	if runErr != nil {
 		// The error may quote restic or pre-step output, which can
@@ -131,11 +133,14 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 	// Retention only makes sense once the new snapshot is in the
 	// repository, and a failed forget does not undo the backup: the run
 	// stays ok and carries the reason as a warning.
-	warning := ""
 	if runErr == nil {
 		if retErr := s.applyRetention(ctx, plan, destination, repo, logFile); retErr != nil {
-			warning = strings.TrimSpace(scrubSecrets(retErr.Error(), repo))
-			logRunLine(logFile, "warning: retention failed: %s", warning)
+			reason := strings.TrimSpace(scrubSecrets(retErr.Error(), repo))
+			logRunLine(logFile, "warning: retention failed: %s", reason)
+			if warning != "" {
+				warning += "; "
+			}
+			warning += reason
 		}
 	}
 
@@ -146,16 +151,17 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 }
 
 // executePlan runs the pre-steps and the restic backup of a plan and
-// returns the parsed statistics. The staging directory is always
+// returns the parsed statistics, plus a scrubbed warning when the
+// snapshot was saved but is incomplete. The staging directory is always
 // removed. Failures are returned unwrapped by secrets so the caller can
 // scrub them once, for both the log and the run record.
-func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo Repo, logFile *os.File) (BackupStats, error) {
+func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo Repo, logFile *os.File) (BackupStats, string, error) {
 	if err := ctx.Err(); err != nil {
-		return BackupStats{}, err
+		return BackupStats{}, "", err
 	}
 	stagingDir, err := s.preSteps.Run(ctx, plan.ID, plan.PreSteps)
 	if err != nil {
-		return BackupStats{}, err
+		return BackupStats{}, "", err
 	}
 	if stagingDir != "" {
 		// The dumps are only needed for this backup: remove them
@@ -170,14 +176,14 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo
 
 	sources, warnings, err := ValidateSources(plan.Sources)
 	if err != nil {
-		return BackupStats{}, err
+		return BackupStats{}, "", err
 	}
 	for _, warning := range warnings {
 		logRunLine(logFile, "warning: %s", warning)
 	}
 	excludes, err := ResolveExcludes(plan.ExcludePresets, plan.Excludes)
 	if err != nil {
-		return BackupStats{}, err
+		return BackupStats{}, "", err
 	}
 
 	args := buildBackupArgs(SourcesWithStaging(sources, stagingDir), excludes,
@@ -186,14 +192,21 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo
 
 	stdout, stderr, err := s.restic.Backup(ctx, repo, args...)
 	writeResticOutput(logFile, stderr, repo)
-	if err != nil {
-		return BackupStats{}, err
-	}
 	stats, ok := parseResticSummary(stdout)
+	if err != nil {
+		// An incomplete backup only counts if restic says which snapshot
+		// it saved; otherwise it is a failure like any other.
+		if !errors.Is(err, errIncompleteBackup) || stats.SnapshotID == "" {
+			return BackupStats{}, "", err
+		}
+		warning := strings.TrimSpace(scrubSecrets(err.Error(), repo))
+		logRunLine(logFile, "warning: %s", warning)
+		return stats, warning, nil
+	}
 	if !ok {
 		logRunLine(logFile, "warning: restic reported no summary; recording no statistics")
 	}
-	return stats, nil
+	return stats, "", nil
 }
 
 // startRun creates the run's row and its log file, returning both. The
@@ -243,8 +256,8 @@ func (s *Service) openRunLog(run *models.BackupRun) (string, *os.File, error) {
 // finishRun writes the final state of a run: status, statistics,
 // duration, scrubbed error, warning and log path. errMsg is already
 // scrubbed by the caller and empty for a successful run; warning is
-// scrubbed too and non-empty only when the run succeeded but a later
-// step, such as retention, did not.
+// scrubbed too and non-empty only when the run succeeded with a problem:
+// an incomplete snapshot or a failed retention step.
 func (s *Service) finishRun(run *models.BackupRun, logFile *os.File, errMsg, warning string, stats BackupStats) error {
 	finished := time.Now().UTC()
 	run.FinishedAt = sql.NullTime{Time: finished, Valid: true}

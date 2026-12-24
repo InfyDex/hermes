@@ -132,9 +132,14 @@ func scrubSecrets(s string, repo Repo) string {
 // failure — bad S3 credentials ("Access Denied"), DNS/TLS errors, a
 // missing binary — is treated as unreachable.
 const (
+	resticExitIncomplete     = 3
 	resticExitNotInitialised = 10
 	resticExitWrongPassword  = 12
 )
+
+// errIncompleteBackup marks a `restic backup` that exited 3: some source
+// files could not be read, but restic still saved a snapshot of the rest.
+var errIncompleteBackup = errors.New("some source files could not be read")
 
 // stderrTailMax bounds how much of the child's output is folded into
 // a message.
@@ -188,6 +193,10 @@ func (r Restic) Backup(ctx context.Context, repo Repo, args ...string) ([]byte, 
 	stdout, stderr, err := r.run(ctx, repo, args...)
 	if err == nil {
 		return stdout, stderr, nil
+	}
+	var exitErr *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &exitErr) && exitErr.ExitCode() == resticExitIncomplete {
+		return stdout, stderr, fmt.Errorf("restic backup: %w: %s", errIncompleteBackup, scrubbedTail(stderr, repo))
 	}
 	return stdout, stderr, runErr(ctx, "backup", stderr, err, repo)
 }

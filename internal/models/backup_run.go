@@ -43,9 +43,9 @@ type BackupRun struct {
 	DurationS    float64         `json:"duration_s"`
 	Error        string          `json:"error"`
 	// Warning records a problem that did not fail the run: a retention
-	// (restic forget) step that failed after a successful backup, for
-	// instance. The run stays "ok" and the message is scrubbed of
-	// repository secrets like Error.
+	// (restic forget) step that failed after a successful backup, or a
+	// snapshot saved without some unreadable source files. The run stays
+	// "ok" and the message is scrubbed of repository secrets like Error.
 	Warning string `json:"warning"`
 	LogPath string `json:"log_path"`
 }

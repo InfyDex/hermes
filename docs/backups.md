@@ -86,6 +86,8 @@ A plan is a scheduled backup: which paths (sources) to copy to which destination
 
 **Retention.** After a successful backup Hermes runs `restic forget` with the plan's keep counts. Space is only reclaimed when the destination has its `prune` flag set (`restic forget --prune`); with `prune` off, forget only drops snapshots from the index. A failed forget step does not fail the run — it is recorded as a warning on the run.
 
+**Unreadable files.** If some source files cannot be read, restic saves a snapshot without them and exits 3. The run is then `ok` with a warning naming the problem, and retention is applied as usual — so check warnings, or older complete snapshots may be rotated out in favour of incomplete ones. If restic exits 3 without reporting a snapshot, the run is `failed`.
+
 ### Exclude presets
 
 `GET /api/backups/presets` lists the built-in presets and the patterns each expands to:

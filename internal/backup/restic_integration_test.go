@@ -260,3 +260,57 @@ func assertContent(t *testing.T, path, want string) {
 		t.Fatalf("%s = %q, %v; want %q", path, got, err, want)
 	}
 }
+
+// An unreadable source file makes restic exit 3 with a snapshot of the
+// rest: the run is ok with a warning.
+func TestIntegrationResticUnreadableFile(t *testing.T) {
+	bin := realResticBin(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any file")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	writeFile(t, filepath.Join(src, "a.txt"), "alpha")
+	writeFile(t, filepath.Join(src, "locked.txt"), "bravo")
+	if err := os.Chmod(filepath.Join(src, "locked.txt"), 0); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+
+	db := testutil.TestDB(t)
+	staging := filepath.Join(dir, "staging")
+	svc := backup.NewServiceWithRuns(db, newTestSealer(t, testKey),
+		backup.Restic{Bin: bin, CacheDir: filepath.Join(dir, "cache")},
+		staging, filepath.Join(dir, "logs"),
+		backup.PreStepExecutor{StagingBase: staging, Runner: &fakePreStepRunner{}})
+
+	in := validLocalInput()
+	in.Location = filepath.Join(dir, "repo")
+	dest, err := svc.Create(in)
+	if err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	if err := svc.Init(ctx, dest.ID); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	plan := &models.BackupPlan{
+		Name:          "partial",
+		DestinationID: dest.ID,
+		Sources:       []string{src},
+		CronExpr:      "0 30 2 * * *",
+		Retention:     models.BackupRetention{KeepLast: 1},
+	}
+	if err := db.CreateBackupPlan(plan); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	run, err := svc.RunPlan(ctx, plan.ID)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if run.Status != models.BackupRunStatusOK || run.SnapshotID == "" || run.FilesNew != 1 ||
+		run.BytesTotal != 5 || !strings.Contains(run.Warning, "locked.txt") {
+		t.Fatalf("run = %+v", run)
+	}
+}
