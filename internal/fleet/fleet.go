@@ -32,8 +32,8 @@ const (
 	notifyCooldown    = 60 * time.Second
 )
 
-// ErrPeerConflict is returned when a handshake claims the node ID or
-// address of a registered peer without presenting that peer's secret.
+// ErrPeerConflict is returned when pairing matches the node ID or address
+// of a registered peer without that peer's secret.
 var ErrPeerConflict = errors.New("a peer with this node ID or address is already registered with a different secret; remove it on this node, then pair again")
 
 type Manager struct {
@@ -239,12 +239,13 @@ func (m *Manager) AddPeer(name, address, peerSecret string) (*models.Peer, error
 	}
 	now := time.Now().UTC()
 	peer.LastSeenAt = &now
-	if err := m.db.UpsertPeer(peer); err != nil {
+	// The node ID comes from the remote, which may claim another peer's.
+	if err := m.registerPeer(peer); err != nil {
+		if errors.Is(err, ErrPeerConflict) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("handshake ok but failed to save peer locally (retry add peer): %w", err)
 	}
-	m.mu.Lock()
-	m.missCounts[peer.ID] = 0
-	m.mu.Unlock()
 	return peer, nil
 }
 
@@ -304,11 +305,12 @@ func (m *Manager) HandleHandshake(payload models.FleetPeerPayload) (models.Fleet
 	return m.LocalNodeInfo()
 }
 
-// registerPeer saves a peer that registered itself. Every paired peer
-// knows this node's secret, so the handshake alone does not say who is
-// calling: an existing record is only replaced by a caller that holds
-// the secret it is registered with. UpsertPeer matches on node ID and
-// on address, so both are checked.
+// registerPeer saves a peer from either side of a handshake. Every paired
+// peer knows this node's secret, so an inbound handshake does not say who
+// is calling, and an outbound one only has the remote's word for its node
+// ID: an existing record is only replaced along with the secret it is
+// registered with. UpsertPeer matches on node ID and on address, so both
+// are checked.
 func (m *Manager) registerPeer(peer *models.Peer) error {
 	// Held across check and save so concurrent handshakes cannot both pass.
 	m.mu.Lock()
@@ -320,7 +322,7 @@ func (m *Manager) registerPeer(peer *models.Peer) error {
 	}
 	for _, p := range peers {
 		if (p.NodeID == peer.NodeID || p.Address == peer.Address) && !auth.SafeSecretEqual(p.PeerSecret, peer.PeerSecret) {
-			log.Printf("fleet: rejected handshake claiming the identity of peer %d", p.ID)
+			log.Printf("fleet: rejected pairing claiming the identity of peer %d", p.ID)
 			return ErrPeerConflict
 		}
 	}
