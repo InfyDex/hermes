@@ -128,13 +128,20 @@ func (db *DB) ListBackupRuns(planID int64, limit int) ([]models.BackupRun, error
 // ListOldBackupRuns returns the runs that started before the cutoff
 // and are no longer running, oldest first. A run still marked "running"
 // is never returned: the retention sweep must not delete the record or
-// the log of a run that may still be writing them.
+// the log of a run that may still be writing them. The newest
+// successful run of each existing plan is never returned either: the
+// backup-age monitor needs it however old it is.
 func (db *DB) ListOldBackupRuns(cutoff time.Time) ([]models.BackupRun, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, plan_id, started_at, finished_at, status, snapshot_id,
 		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, warning, log_path
-		FROM backup_runs WHERE started_at < ? AND status != ? ORDER BY id`,
-		cutoff, models.BackupRunStatusRunning)
+		FROM backup_runs WHERE started_at < ? AND status != ?
+		AND id NOT IN (
+			SELECT MAX(r.id) FROM backup_runs r
+			JOIN backup_plans p ON p.id = r.plan_id
+			WHERE r.status = ? GROUP BY r.plan_id)
+		ORDER BY id`,
+		cutoff, models.BackupRunStatusRunning, models.BackupRunStatusOK)
 	if err != nil {
 		return nil, err
 	}

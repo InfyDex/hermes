@@ -283,4 +283,4 @@ Overdue backups, disks, RAID arrays and drive health are watched by the schedule
 
 ## Backup run retention
 
-`HERMES_BACKUP_RUN_RETENTION_DAYS` (default `90`) deletes backup run records and their log files older than the configured number of days; `0` keeps them forever (negative or non-numeric values fail at startup). The sweep runs at startup and every 24 hours, never deletes a run that is still `running`, and also removes orphan `backup-<planID>-<runID>.log` files whose run record no longer exists. Run history older than the cutoff disappears from the API and the run view reports a missing log file gracefully.
+`HERMES_BACKUP_RUN_RETENTION_DAYS` (default `90`) deletes backup run records and their log files older than the configured number of days; `0` keeps them forever (negative or non-numeric values fail at startup). The sweep runs at startup and every 24 hours, never deletes a run that is still `running` or the newest successful run of each plan, and also removes orphan `backup-<planID>-<runID>.log` files whose run record no longer exists. Run history older than the cutoff disappears from the API and the run view reports a missing log file gracefully.
