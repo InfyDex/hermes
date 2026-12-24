@@ -162,7 +162,7 @@ func (w *Web) loadTemplates() {
 		},
 	}
 
-	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs"}
+	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore"}
 	for _, page := range pages {
 		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -338,6 +338,8 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/backups/{id}/delete", w.backupDelete).Methods("POST")
 	r.HandleFunc("/backups/{id}/test", w.backupTest).Methods("POST")
 	r.HandleFunc("/backups/{id}/init", w.backupInit).Methods("POST")
+	r.HandleFunc("/backups/{id}/snapshots", w.backupSnapshotsPage).Methods("GET")
+	r.HandleFunc("/backups/{id}/snapshots/{snap}", w.backupFilesPage).Methods("GET")
 
 	r.HandleFunc("/backup-plans", w.backupPlansPage).Methods("GET")
 	r.HandleFunc("/backup-plans", w.backupPlanCreate).Methods("POST")

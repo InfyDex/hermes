@@ -1,0 +1,87 @@
+{{ define "content" }}
+<div class="top-bar">
+    <h2>{{ if .SnapshotID }}Files in snapshot <code>{{ .SnapshotID }}</code>{{ else }}Snapshots{{ end }} &middot; {{ .Destination.Name }}</h2>
+    <div class="actions">
+        {{ if .SnapshotID }}<a href="/backups/{{ .Destination.ID }}/snapshots" class="btn">All snapshots</a>{{ end }}
+        <a href="/backups" class="btn">Back to Backups</a>
+    </div>
+</div>
+
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ if .Disabled }}
+<div class="card" style="border-color:#d29922">
+    <h3 style="color:#f0f6fc;font-size:16px;margin:0 0 8px">Backups are disabled</h3>
+    <p style="color:#8b949e;font-size:14px;margin:0">Set <code>HERMES_BACKUP_KEY</code> (at least 32 bytes) in the Hermes environment and restart the server to browse snapshots.</p>
+</div>
+{{ else if .SnapshotID }}
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0"><code>{{ .Dir }}</code></h3>
+        {{ if .Parent }}<a href="/backups/{{ .Destination.ID }}/snapshots/{{ .SnapshotID }}?dir={{ .Parent }}" class="btn btn-sm">Up</a>{{ end }}
+    </div>
+    {{ if .Entries }}
+    <table>
+        <thead>
+            <tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr>
+        </thead>
+        <tbody>
+        {{ range .Entries }}
+            <tr>
+                <td>{{ if eq .Type "dir" }}<a href="/backups/{{ $.Destination.ID }}/snapshots/{{ $.SnapshotID }}?dir={{ .Path }}">{{ .Name }}/</a>{{ else }}{{ .Name }}{{ end }}</td>
+                <td>{{ .Type }}</td>
+                <td>{{ if eq .Type "file" }}{{ formatBytes .Size }}{{ else }}-{{ end }}</td>
+                <td>{{ formatTimeVal .Mtime }}</td>
+            </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    {{ else if not .Error }}
+    <div class="empty-state"><p>This directory is empty.</p></div>
+    {{ end }}
+</div>
+{{ else }}
+<div class="card">
+    <form method="GET" action="/backups/{{ .Destination.ID }}/snapshots">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Tag</label>
+                <input type="text" name="tag" value="{{ .Filter.Tag }}">
+            </div>
+            <div class="form-group">
+                <label>Host</label>
+                <input type="text" name="host" value="{{ .Filter.Host }}">
+            </div>
+        </div>
+        <button type="submit" class="btn btn-sm">Filter</button>
+    </form>
+</div>
+<div class="card">
+    {{ if .Snapshots }}
+    <table>
+        <thead>
+            <tr><th>Time</th><th>Snapshot</th><th>Host</th><th>Paths</th><th>Tags</th><th></th></tr>
+        </thead>
+        <tbody>
+        {{ range .Snapshots }}
+            <tr>
+                <td>{{ formatTimeVal .Time }}</td>
+                <td><code>{{ .ShortID }}</code></td>
+                <td>{{ .Hostname }}</td>
+                <td>{{ range .Paths }}<div><code>{{ . }}</code></div>{{ end }}</td>
+                <td>{{ range .Tags }}<div>{{ . }}</div>{{ end }}</td>
+                <td><a href="/backups/{{ $.Destination.ID }}/snapshots/{{ .ID }}" class="btn btn-sm">Browse</a></td>
+            </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    {{ else if not .Error }}
+    <div class="empty-state"><p>No snapshots found.</p></div>
+    {{ end }}
+</div>
+{{ end }}
+{{ end }}

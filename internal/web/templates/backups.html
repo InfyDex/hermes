@@ -57,6 +57,7 @@
                 <td>
                     <div class="actions">
                         {{ if not $.Disabled }}
+                        <a href="/backups/{{ .ID }}/snapshots" class="btn btn-sm">Snapshots</a>
                         <a href="/backups/{{ .ID }}/edit" class="btn btn-sm">Edit</a>
                         <form method="POST" action="/backups/{{ .ID }}/test" style="margin:0">
                             <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
