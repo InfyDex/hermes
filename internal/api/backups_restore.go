@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"mime"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -84,22 +83,14 @@ func (h *backupRestoreHandlers) download(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	isDir := entry.Type == "dir"
-	name, ctype := backup.DownloadName(p, isDir)
-	lw := &backup.StartWriter{W: w, Start: func() {
-		w.Header().Set("Content-Type", ctype)
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-	}}
 	log.Printf("backup api: download destination=%d snapshot=%s path=%q", id, snap, p)
-	if err := h.restorer.DumpSnapshot(r.Context(), id, snap, p, isDir, lw); err != nil {
-		log.Printf("backup api: download destination=%d snapshot=%s path=%q failed: %v", id, snap, p, err)
-		if !lw.Started {
-			backupRestoreError(w, err)
-		}
-		return
-	}
-	if !lw.Started { // empty file: still send the headers
-		lw.Start()
+	err = backup.ServeDownload(w, p, isDir,
+		func(out io.Writer) error { return h.restorer.DumpSnapshot(r.Context(), id, snap, p, isDir, out) },
+		func(err error) {
+			log.Printf("backup api: download destination=%d snapshot=%s path=%q failed: %v", id, snap, p, err)
+		})
+	if err != nil {
+		backupRestoreError(w, err)
 	}
 }
 

@@ -2,6 +2,8 @@ package backup
 
 import (
 	"io"
+	"mime"
+	"net/http"
 	"path"
 )
 
@@ -16,6 +18,32 @@ func DownloadName(p string, isDir bool) (name, contentType string) {
 		return name + ".tar", "application/x-tar"
 	}
 	return name, "application/octet-stream"
+}
+
+// ServeDownload answers a download of the snapshot path p with the
+// output of dump, sending the attachment headers once output starts.
+// Every dump failure is passed to logFail. A failure before the first
+// byte is returned so the caller can answer with its own error; a later
+// one panics with http.ErrAbortHandler, which drops the connection so a
+// truncated file is not saved as a successful download.
+func ServeDownload(w http.ResponseWriter, p string, isDir bool, dump func(io.Writer) error, logFail func(error)) error {
+	name, ctype := DownloadName(p, isDir)
+	out := &StartWriter{W: w, Start: func() {
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}}
+	if err := dump(out); err != nil {
+		logFail(err)
+		if out.Started {
+			panic(http.ErrAbortHandler)
+		}
+		return err
+	}
+	if !out.Started { // empty file: still send the headers
+		out.Start()
+	}
+	return nil
 }
 
 // StartWriter calls Start once before the first write to W, so response

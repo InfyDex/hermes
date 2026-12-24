@@ -3,8 +3,10 @@ package api_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,6 +227,35 @@ func TestBackupDownloadFailureRedacted(t *testing.T) {
 	assertNoBackupSecrets(t, rr.Body.String())
 }
 
+func TestBackupDownloadMidStreamFailure(t *testing.T) {
+	// Small output is still buffered by the server when restic fails;
+	// large output has already reached the client.
+	for name, emit := range map[string]string{"buffered": "printf X", "flushed": "head -c 1000000 /dev/zero"} {
+		t.Run(name, func(t *testing.T) {
+			script := fmt.Sprintf("case \"$1\" in ls) cat <<'EOF'\n%s\nEOF\n;; dump) %s; echo 'boom %s' >&2; exit 1;; esac", dlLs, emit, backupAPIPassword)
+			root, id, _, _ := restoreStack(t, script)
+			srv := httptest.NewServer(root)
+			defer srv.Close()
+			req := backupRequest(t, http.MethodGet, fmt.Sprintf("/backups/destinations/%d/snapshots/latest/download?path=/data/a.txt", id), nil)
+			u, err := url.Parse(srv.URL + req.URL.RequestURI())
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.URL, req.Host, req.RequestURI = u, u.Host, ""
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				return // connection dropped before the headers
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err == nil {
+				t.Fatalf("status=%d: %d bytes read as a complete download", resp.StatusCode, len(body))
+			}
+			assertNoBackupSecrets(t, string(body))
+		})
+	}
+}
+
 func TestBackupDownloadClientAbortKillsRestic(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "finished")
 	script := fmt.Sprintf("case \"$1\" in ls) cat <<'EOF'\n%s\nEOF\n;; dump) printf X; sleep 30; touch %s;; esac", dlLs, marker)
@@ -235,8 +266,14 @@ func TestBackupDownloadClientAbortKillsRestic(t *testing.T) {
 	done := make(chan struct{})
 	start := time.Now()
 	go func() {
+		defer close(done)
+		defer func() {
+			// Output had started, so the handler drops the connection.
+			if got := recover(); got != http.ErrAbortHandler {
+				t.Errorf("recovered %v, want http.ErrAbortHandler", got)
+			}
+		}()
 		root.ServeHTTP(httptest.NewRecorder(), req)
-		close(done)
 	}()
 	select {
 	case <-done:

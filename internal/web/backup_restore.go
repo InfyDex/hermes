@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
-	"mime"
 	"net/http"
 	"path"
 	"slices"
@@ -132,25 +132,14 @@ func (w *Web) backupDownload(wr http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isDir := entry.Type == "dir"
-	name, ctype := backup.DownloadName(p, isDir)
-	out := &backup.StartWriter{W: wr, Start: func() {
-		wr.Header().Set("Content-Type", ctype)
-		wr.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-		wr.Header().Set("X-Content-Type-Options", "nosniff")
-	}}
 	log.Printf("web: download destination=%d snapshot=%q path=%q", d.ID, snap, p)
-	if err := w.backup.DumpSnapshot(r.Context(), d.ID, snap, p, isDir, out); err != nil {
-		log.Printf("web: download destination=%d snapshot=%q path=%q failed: %v", d.ID, snap, p, err)
-		if out.Started {
-			// Abort the connection so a truncated file is not saved
-			// as a successful download.
-			panic(http.ErrAbortHandler)
-		}
+	err = backup.ServeDownload(wr, p, isDir,
+		func(out io.Writer) error { return w.backup.DumpSnapshot(r.Context(), d.ID, snap, p, isDir, out) },
+		func(err error) {
+			log.Printf("web: download destination=%d snapshot=%q path=%q failed: %v", d.ID, snap, p, err)
+		})
+	if err != nil {
 		w.backupBrowseFailed(wr, r, data, err)
-		return
-	}
-	if !out.Started { // empty file: still send the headers
-		out.Start()
 	}
 }
 
