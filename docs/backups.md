@@ -204,6 +204,8 @@ curl -u admin:YOUR_PASSWORD -X POST http://localhost:4376/api/backups/plans \
 
 Open **Backups** in the navigation (`/backups`) to list destinations with their last-test badge, create and edit destinations, and run test/init/delete from the list. Without `HERMES_BACKUP_KEY` the page explains how to enable backups and keeps only the Delete button working (add, edit, test and init stay hidden).
 
+**Backup plans** (`/backup-plans`, linked from the destinations page) lists each plan with its destination, schedule, enabled state, last run and next run. From there you can create, edit and delete plans, start a run with **Run now** (ignores the daily window), and open **History**: the last 50 runs, each with its statistics and the last 64 KiB of its log. Without `HERMES_BACKUP_KEY` only history and Delete remain available.
+
 ## Execution log retention
 
 Related housekeeping setting: `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) deletes execution log files older than the configured number of days. The sweep runs at startup and every 24 hours, removes only `job_<id>_<timestamp>.log` files directly in the logs directory, and never deletes the log of an execution that is still running. Execution records themselves are kept; the log view reports a missing log file gracefully.

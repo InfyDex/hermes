@@ -553,6 +553,14 @@ func TestBackupPlanWebDisabled(t *testing.T) {
 		t.Fatalf("disabled create redirect=%q", loc)
 	}
 
+	for _, path := range []string{"/backup-plans/new", "/backup-plans/1/edit"} {
+		rr = httptest.NewRecorder()
+		root.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodGet, path, ""))
+		if loc := rr.Header().Get("Location"); rr.Code != http.StatusSeeOther || !strings.Contains(loc, "error=") {
+			t.Fatalf("disabled GET %s status=%d redirect=%q", path, rr.Code, loc)
+		}
+	}
+
 	rr = backupWebPost(t, root, getReq, "/backup-plans/1/run", backupWebForm(csrf, nil))
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("disabled run status=%d", rr.Code)
@@ -602,5 +610,59 @@ func TestBackupPlanWebRunsEmptyHistory(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), "No runs yet") {
 		t.Fatal("empty history notice missing")
+	}
+}
+
+func TestBackupPlanWebRunFailureShownInHistory(t *testing.T) {
+	bin := writeBackupWebRestic(t, "exit 1")
+	root, store, db, _ := newBackupPlansWeb(t, bin)
+	destID := seedBackupWebDestination(t, db, newBackupWebSealer(t), bin, "primary", t.TempDir())
+	plan := seedBackupPlan(t, db, destID, "nightly", true)
+
+	csrf, getReq := backupWebCSRF(t, root, store, "/backup-plans")
+	rr := backupWebPost(t, root, getReq, fmt.Sprintf("/backup-plans/%d/run", plan.ID), backupWebForm(csrf, nil))
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("run status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		runs, err := db.ListBackupRuns(plan.ID, 1)
+		if err != nil {
+			t.Fatalf("ListBackupRuns: %v", err)
+		}
+		if len(runs) > 0 && runs[0].Status == models.BackupRunStatusFailed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no failed run appeared: %+v", runs)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	pageRR := httptest.NewRecorder()
+	root.ServeHTTP(pageRR, authenticatedRequest(t, store, http.MethodGet, fmt.Sprintf("/backup-plans/%d/runs", plan.ID), ""))
+	body := pageRR.Body.String()
+	assertNoBackupWebSecrets(t, body)
+	if !strings.Contains(body, "badge-failed") {
+		t.Fatal("failed run not shown in history")
+	}
+}
+
+func TestBackupPlanWebFormOffersBlankPreStepRow(t *testing.T) {
+	root, store, db, _ := newBackupPlansWeb(t, writeBackupWebRestic(t, "exit 0"))
+	destID := seedBackupWebDestination(t, db, newBackupWebSealer(t), writeBackupWebRestic(t, "exit 0"), "primary", filepath.Join(t.TempDir(), "repo"))
+	plan := seedBackupPlan(t, db, destID, "nightly", true)
+	for _, name := range []string{"a.sql", "b.sql", "c.sql"} {
+		plan.PreSteps = append(plan.PreSteps, models.BackupPreStep{Type: models.PreStepTypePGDumpAll, Container: "pg", OutputFile: name})
+	}
+	if err := db.UpdateBackupPlan(plan); err != nil {
+		t.Fatalf("UpdateBackupPlan: %v", err)
+	}
+
+	rr := httptest.NewRecorder()
+	root.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodGet, fmt.Sprintf("/backup-plans/%d/edit", plan.ID), ""))
+	if got := strings.Count(rr.Body.String(), `name="prestep_type"`); got != 4 {
+		t.Fatalf("pre-step rows=%d, want 3 stored + 1 blank", got)
 	}
 }

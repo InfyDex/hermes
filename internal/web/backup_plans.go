@@ -79,10 +79,26 @@ func (w *Web) backupPlansPage(wr http.ResponseWriter, r *http.Request) {
 }
 
 func (w *Web) backupPlanNewPage(wr http.ResponseWriter, r *http.Request) {
+	if w.redirectBackupPlanDisabled(wr, r) {
+		return
+	}
 	w.renderBackupPlanForm(wr, r, &models.BackupPlan{}, "", 0)
 }
 
+// redirectBackupPlanDisabled sends the form pages back to the list
+// when backups are disabled: their submit would be rejected anyway.
+func (w *Web) redirectBackupPlanDisabled(wr http.ResponseWriter, r *http.Request) bool {
+	if w.backup.Enabled() {
+		return false
+	}
+	http.Redirect(wr, r, "/backup-plans?error="+url.QueryEscape(backup.ErrBackupsDisabled.Error()), http.StatusSeeOther)
+	return true
+}
+
 func (w *Web) backupPlanEditPage(wr http.ResponseWriter, r *http.Request) {
+	if w.redirectBackupPlanDisabled(wr, r) {
+		return
+	}
 	id, err := webParseID(r)
 	if err != nil {
 		http.Error(wr, "invalid id", http.StatusBadRequest)
@@ -335,6 +351,8 @@ func (w *Web) renderBackupPlanForm(wr http.ResponseWriter, r *http.Request, plan
 		plan = &models.BackupPlan{}
 	}
 	if status > 0 {
+		// Headers set after WriteHeader are dropped, so set it here.
+		wr.Header().Set("Content-Type", "text/html; charset=utf-8")
 		wr.WriteHeader(status)
 	}
 	destinations, _ := w.db.ListBackupDestinations()
@@ -359,7 +377,7 @@ func backupPlanFormTitle(plan *models.BackupPlan) string {
 
 // backupPlanFormSteps renders a plan's pre-steps as form rows: the
 // stored steps plus blank rows, so the form always shows at least
-// three rows to fill in.
+// three rows and always one blank row to add another step.
 func backupPlanFormSteps(stored []models.BackupPreStep) []backupPlanPreStepForm {
 	rows := make([]backupPlanPreStepForm, 0, len(stored)+3)
 	for _, step := range stored {
@@ -371,7 +389,7 @@ func backupPlanFormSteps(stored []models.BackupPreStep) []backupPlanPreStepForm 
 			Command:    step.Command,
 		})
 	}
-	for len(rows) < 3 {
+	for len(rows) < 3 || rows[len(rows)-1].Type != "" {
 		rows = append(rows, backupPlanPreStepForm{})
 	}
 	return rows
