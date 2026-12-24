@@ -12,7 +12,7 @@ RUN CGO_ENABLED=1 go build -ldflags="-s -w" -o hermes ./cmd/server
 # --- Runtime ---
 FROM alpine:3.19
 
-RUN apk add --no-cache bash bzip2 ca-certificates sqlite docker-cli tzdata curl
+RUN apk add --no-cache bash bzip2 ca-certificates sqlite docker-cli tzdata curl smartmontools
 
 # restic for the backup feature (internal/backup), pinned per arch from the
 # release SHA256SUMS:
