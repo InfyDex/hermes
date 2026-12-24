@@ -3,10 +3,12 @@ package notifier
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/smtp"
+	"net/url"
 	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/config"
@@ -141,18 +143,33 @@ func (n *Notifier) sendDiscord(webhookURL, title, link string, color int, jobNam
 		payload.Username = fmt.Sprintf("Hermes - %s", n.serverName)
 	}
 
+	if err := postDiscord(webhookURL, payload); err != nil {
+		log.Printf("Failed to send discord webhook: %v", err)
+	}
+}
+
+var discordClient = &http.Client{Timeout: 10 * time.Second}
+
+// postDiscord posts a payload to a webhook. Its errors leave the webhook
+// URL out, because the URL is a credential.
+func postDiscord(webhookURL string, payload Payload) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		log.Printf("Failed to marshal discord payload: %v", err)
-		return
+		return fmt.Errorf("marshal payload: %w", err)
 	}
-
-	resp, err := http.Post(webhookURL, "application/json", bytes.NewBuffer(data))
+	resp, err := discordClient.Post(webhookURL, "application/json", bytes.NewBuffer(data))
 	if err != nil {
-		log.Printf("Failed to send discord webhook: %v", err)
-		return
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return fmt.Errorf("post webhook: %w", urlErr.Err)
+		}
+		return errors.New("post webhook failed")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func (n *Notifier) sendEmail(title, link, jobName string, event EventType) {
@@ -217,6 +234,12 @@ func (n *Notifier) SystemNotify(title, message string) {
 }
 
 func (n *Notifier) sendSystemEmail(title, bodyText string) {
+	if err := n.mailSystem(title, bodyText); err != nil {
+		log.Printf("Failed to send system email: %v", err)
+	}
+}
+
+func (n *Notifier) mailSystem(title, bodyText string) error {
 	headers := make(map[string]string)
 	from := n.cfg.SMTPFrom
 	if from == "" {
@@ -248,8 +271,5 @@ func (n *Notifier) sendSystemEmail(title, bodyText string) {
 		addr = fmt.Sprintf("%s:587", n.cfg.SMTPHost)
 	}
 
-	err := smtp.SendMail(addr, auth, from, []string{n.cfg.SMTPUser}, []byte(message))
-	if err != nil {
-		log.Printf("Failed to send system email: %v", err)
-	}
+	return smtp.SendMail(addr, auth, from, []string{n.cfg.SMTPUser}, []byte(message))
 }

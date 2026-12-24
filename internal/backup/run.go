@@ -107,6 +107,22 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 	if plan == nil {
 		return nil, ErrPlanNotFound
 	}
+	run, err := s.runPlan(ctx, plan)
+	if s.onRun != nil {
+		s.onRun(plan, run, err)
+	}
+	return run, err
+}
+
+// OnRunFinished registers a hook that is called after every backup run,
+// including one that failed before a run row was written (run is nil).
+// It must be set before runs start and should not block.
+func (s *Service) OnRunFinished(hook func(*models.BackupPlan, *models.BackupRun, error)) {
+	s.onRun = hook
+}
+
+// runPlan is RunPlan for a loaded plan whose run lock is held.
+func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models.BackupRun, error) {
 	destination, err := s.Get(plan.DestinationID)
 	if err != nil {
 		return nil, err
@@ -116,7 +132,7 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 		return nil, err
 	}
 
-	run, logFile, err := s.startRun(planID)
+	run, logFile, err := s.startRun(plan.ID)
 	if err != nil {
 		return nil, err
 	}
