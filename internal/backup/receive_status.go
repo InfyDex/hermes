@@ -33,6 +33,8 @@ type ReceiveCheckStatus struct {
 	CheckedAt time.Time `json:"checked_at"`
 	LastOKAt  time.Time `json:"last_ok_at"`
 	PrunedAt  time.Time `json:"pruned_at"`
+	// IntegrityOnly: see models.ReceiveCheck.
+	IntegrityOnly bool `json:"integrity_only"`
 }
 
 // Status describes the peer's repository. The caller must have
@@ -75,7 +77,8 @@ func (p *Provisioner) Status(peer models.Peer) (*ReceiveStatus, error) {
 	}
 	if check != nil {
 		status.Check = &ReceiveCheckStatus{Status: check.Status, CheckedAt: check.CheckedAt,
-			LastOKAt: check.LastOKAt, PrunedAt: check.PrunedAt}
+			LastOKAt: check.LastOKAt, PrunedAt: check.PrunedAt,
+			IntegrityOnly: check.IntegrityOnly}
 	}
 	return status, nil
 }

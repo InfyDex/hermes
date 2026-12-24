@@ -288,8 +288,9 @@ The quota is per peer (`rest-server --max-size` limits a whole server instance, 
 
 Once a day (`HERMES_RECEIVE_CHECK_CRON`, six fields, default `0 0 12 * * *`) the receiving node runs `restic check` on each peer's repository and, if it is sound and the repository has a retention set, `restic forget --prune`. It needs `restic` on PATH. Nothing runs while receiving is off.
 
-- **Only repositories whose password is shared** can be checked or pruned: restic cannot read them otherwise. Others are recorded as `skipped`, so their integrity is not verified here.
-- The result (`ok`, `failed`, `locked` or `skipped`) is stored per peer. A failed check or prune raises a critical alert; a repository locked at every check for over a week raises a warning.
+- **Only repositories whose password is shared** can be checked with restic or pruned: restic cannot read them otherwise.
+- **Without a shared password** the receiver verifies integrity only: restic names every file (except `config`) after the SHA-256 of its content, so Hermes re-reads the files, read-only, and compares. This catches corrupted and unreadable files, a missing `config` and a repository without any key, but **not** other missing files, and nothing is pruned. The result has `integrity_only` set. It is recorded as `locked` while a lock younger than 30 minutes exists, and as `skipped` until the repository is initialised.
+- The result (`ok`, `failed`, `locked` or `skipped`) is stored per peer. A failed check, verification or prune raises a critical alert, cleared by the next `ok` result of either kind; a repository locked at every check for over a week raises a warning.
 - restic locks keep a prune and a backup apart. The check waits up to 10 minutes for a running backup, and a Fleet backup waits up to 1 hour for the receiver (`--retry-lock`). Schedule them apart if your repositories take longer to check. Locks left by dead processes are removed with `restic unlock`.
 - A compromised sender cannot delete snapshots, but it can add ones with false timestamps so that keep counts drop the real ones.
 
@@ -302,7 +303,7 @@ The sender asks about a fleet destination with `GET /api/backups/destinations/{i
 | `provisioned` | `false` if the peer holds no repository for this node. |
 | `quota_bytes`, `used_bytes` | Quota (`0` = none) and the size of the files held. |
 | `last_snapshot_at` | When the receiver last got a snapshot, by its own clock. |
-| `check` | `null` before the first check, else `status`, `checked_at`, `last_ok_at` and `pruned_at`. The message stays on the receiver. |
+| `check` | `null` before the first check, else `status`, `checked_at`, `last_ok_at`, `pruned_at` and `integrity_only` (the latest result only verified checksums; `last_ok_at` counts either kind). The message stays on the receiver. |
 
 Times that never happened are `0001-01-01T00:00:00Z`. An unreachable peer, or one with receiving turned off, gives `502`.
 

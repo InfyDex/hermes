@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -75,8 +78,8 @@ var _ ReceiveCheckStore = (*database.DB)(nil)
 
 // ReceiveChecker checks the repositories received from peers and applies
 // their retention. It works on the files directly, because the server
-// the peers write to is append-only. Both need the repository password,
-// so a repository whose peer does not share it is skipped.
+// the peers write to is append-only. Both need the repository password;
+// if the peer does not share it, only the files' checksums are verified.
 type ReceiveChecker struct {
 	Store  ReceiveCheckStore
 	Sealer *Sealer // nil when no backup key is set
@@ -139,12 +142,19 @@ func (c *ReceiveChecker) Run(ctx context.Context) error {
 }
 
 // checkRepo runs `restic check` and, if the repository is sound and has
-// a retention, `restic forget --prune`. It sets Status, Message and
+// a retention, `restic forget --prune`. Without a shared password it
+// runs verifyFiles instead. It sets Status, Message, IntegrityOnly and
 // PrunedAt.
 func (c *ReceiveChecker) checkRepo(ctx context.Context, r models.ReceiveRepo, check *models.ReceiveCheck) {
 	set := func(status, message string) { check.Status, check.Message = status, message }
 	if r.SealedRepoPassword == "" {
-		set(models.ReceiveCheckSkipped, "The peer does not share the repository password.")
+		dir := c.RepoDir(&r)
+		if _, err := os.Stat(filepath.Join(dir, "config")); errors.Is(err, fs.ErrNotExist) && check.LastOKAt.IsZero() {
+			set(models.ReceiveCheckSkipped, "The repository is not initialised yet.")
+			return
+		}
+		check.IntegrityOnly = true
+		set(verifyFiles(ctx, dir))
 		return
 	}
 	if c.Sealer == nil {

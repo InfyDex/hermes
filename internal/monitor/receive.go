@@ -26,8 +26,14 @@ func ReceiveCheckResult(peer string, repo models.ReceiveRepo, check models.Recei
 	switch {
 	case check.Status == models.ReceiveCheckOK:
 		r.Level, r.Message = OK, "The repository check succeeded."
+		if check.IntegrityOnly {
+			r.Message = "The repository files match their checksums. Missing files are not detected."
+		}
 	case check.Status == models.ReceiveCheckFailed:
 		r.Level, r.Message = Crit, "The repository check or prune failed. See the server log."
+		if check.IntegrityOnly {
+			r.Message = "The repository integrity verification failed. See the server log."
+		}
 	case check.Status == models.ReceiveCheckLocked && check.CheckedAt.Sub(since) > receiveLockedMaxAge:
 		r.Level, r.Message = Warn, "The repository has been locked at every check for over a week."
 	default:

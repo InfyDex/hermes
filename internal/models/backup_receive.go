@@ -65,6 +65,9 @@ type ReceiveCheck struct {
 	Status    string    `json:"status"`
 	Message   string    `json:"message"` // never contains secrets
 	CheckedAt time.Time `json:"checked_at"`
+	// IntegrityOnly means only the files' checksums were verified, not
+	// a full `restic check`: missing files go unnoticed.
+	IntegrityOnly bool `json:"integrity_only"`
 	// LastOKAt and PrunedAt are zero if it never happened.
 	LastOKAt time.Time `json:"last_ok_at"`
 	PrunedAt time.Time `json:"pruned_at"`

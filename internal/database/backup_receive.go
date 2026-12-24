@@ -39,7 +39,8 @@ func (db *DB) migrateBackupReceive() error {
 		message TEXT NOT NULL DEFAULT '',
 		checked_at DATETIME NOT NULL,
 		last_ok_at DATETIME,
-		pruned_at DATETIME
+		pruned_at DATETIME,
+		integrity_only INTEGER NOT NULL DEFAULT 0
 	);
 	`)
 	if err != nil {
@@ -48,6 +49,7 @@ func (db *DB) migrateBackupReceive() error {
 	// Ignore the error: the column already exists except in databases
 	// created before it was added.
 	db.conn.Exec(`ALTER TABLE receive_repos ADD COLUMN secret_fingerprint TEXT NOT NULL DEFAULT ''`)
+	db.conn.Exec(`ALTER TABLE receive_checks ADD COLUMN integrity_only INTEGER NOT NULL DEFAULT 0`) // same
 	return nil
 }
 
@@ -218,10 +220,10 @@ func (db *DB) SaveReceiveCheck(c models.ReceiveCheck) error {
 	optional := func(t time.Time) sql.NullTime { return sql.NullTime{Time: t.UTC(), Valid: !t.IsZero()} }
 	_, err := db.conn.Exec(`
 		INSERT OR REPLACE INTO receive_checks
-			(repo_id, peer_id, status, message, checked_at, last_ok_at, pruned_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			(repo_id, peer_id, status, message, checked_at, last_ok_at, pruned_at, integrity_only)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.RepoID, c.PeerID, c.Status, c.Message, c.CheckedAt.UTC(),
-		optional(c.LastOKAt), optional(c.PrunedAt))
+		optional(c.LastOKAt), optional(c.PrunedAt), c.IntegrityOnly)
 	return err
 }
 
@@ -230,9 +232,9 @@ func (db *DB) GetReceiveCheck(repoID int64) (*models.ReceiveCheck, error) {
 	var c models.ReceiveCheck
 	var lastOK, pruned sql.NullTime
 	err := db.conn.QueryRow(`
-		SELECT repo_id, peer_id, status, message, checked_at, last_ok_at, pruned_at
+		SELECT repo_id, peer_id, status, message, checked_at, last_ok_at, pruned_at, integrity_only
 		FROM receive_checks WHERE repo_id = ?`, repoID).
-		Scan(&c.RepoID, &c.PeerID, &c.Status, &c.Message, &c.CheckedAt, &lastOK, &pruned)
+		Scan(&c.RepoID, &c.PeerID, &c.Status, &c.Message, &c.CheckedAt, &lastOK, &pruned, &c.IntegrityOnly)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

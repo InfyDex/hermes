@@ -30,3 +30,18 @@ func TestReceiveCheckResult(t *testing.T) {
 		}
 	}
 }
+
+func TestReceiveCheckResultIntegrityOnly(t *testing.T) {
+	now := time.Now()
+	repo := models.ReceiveRepo{PeerID: 3}
+	for status, level := range map[string]Level{models.ReceiveCheckOK: OK, models.ReceiveCheckFailed: Crit} {
+		full := models.ReceiveCheck{Status: status, CheckedAt: now, LastOKAt: now}
+		partial := full
+		partial.IntegrityOnly = true
+		a, _ := ReceiveCheckResult("edith", repo, full)
+		b, report := ReceiveCheckResult("edith", repo, partial)
+		if !report || b.Level != level || b.Key != a.Key || b.Message == a.Message {
+			t.Errorf("%s = %+v, %v; full %+v", status, b, report, a)
+		}
+	}
+}

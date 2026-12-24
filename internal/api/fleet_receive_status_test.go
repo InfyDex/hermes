@@ -66,7 +66,7 @@ func statusFixture(t *testing.T) *receiveFixture {
 	}
 	if err := f.db.SaveReceiveCheck(models.ReceiveCheck{RepoID: repo.ID, PeerID: repo.PeerID,
 		Status: models.ReceiveCheckFailed, Message: "open /srv/private: denied",
-		CheckedAt: written.Add(time.Hour), LastOKAt: written}); err != nil {
+		CheckedAt: written.Add(time.Hour), LastOKAt: written, IntegrityOnly: true}); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -78,7 +78,7 @@ func TestReceiveStatusOK(t *testing.T) {
 	written := time.Date(2026, 3, 1, 4, 0, 0, 0, time.UTC)
 	if rr.Code != http.StatusOK || !s.Provisioned || s.QuotaBytes != 1000 || s.UsedBytes != 30 ||
 		!s.LastSnapshotAt.Equal(written) || s.Check == nil || s.Check.Status != models.ReceiveCheckFailed ||
-		!s.Check.LastOKAt.Equal(written) || !s.Check.CheckedAt.Equal(written.Add(time.Hour)) || !s.Check.PrunedAt.IsZero() {
+		!s.Check.LastOKAt.Equal(written) || !s.Check.CheckedAt.Equal(written.Add(time.Hour)) || !s.Check.PrunedAt.IsZero() || !s.Check.IntegrityOnly {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
 	}
 	if strings.Contains(rr.Body.String(), "private") {
