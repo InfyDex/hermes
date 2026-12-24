@@ -217,6 +217,14 @@ func main() {
 	}
 	apiRouter.Handle("/fleet/handshake", auth.PeerAuthMiddleware(peerSecret)(http.HandlerFunc(apiHandler.FleetHandshake))).Methods("POST")
 	apiRouter.Handle("/fleet/heartbeat", auth.PeerHeartbeatMiddleware(fleetMgr.AuthenticatePeerSecret)(http.HandlerFunc(apiHandler.FleetHeartbeat))).Methods("POST")
+	provisioner := &backup.Provisioner{
+		Store:  db,
+		Sealer: backupSealer,
+		BaseURL: backup.ReceiveBaseURL(cfg.Receive.PublicURL, cfg.Server.DomainURL,
+			cfg.Receive.Listen, cfg.Receive.TLSCert != ""),
+		Sync: receiveServer.Sync,
+	}
+	apiRouter.Handle("/fleet/backup/repo", auth.PeerHeartbeatMiddleware(fleetMgr.AuthenticatePeerSecret)(api.FleetReceiveRepo(fleetMgr, provisioner))).Methods("POST")
 
 	adminAPI := apiRouter.PathPrefix("").Subrouter()
 	adminAPI.Use(auth.BasicAuthMiddleware(&cfg.Auth))

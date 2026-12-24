@@ -262,6 +262,11 @@ A node can hold append-only restic repositories for its Fleet peers. It is off u
 | `HERMES_RECEIVE_DATA_DIR` | `backup-receive` in the data directory | Where peers' data is stored (absolute path) |
 | `HERMES_RECEIVE_LISTEN` | `:8000` | Address peers connect to. Publish this port in Docker. |
 | `HERMES_RECEIVE_TLS_CERT`, `HERMES_RECEIVE_TLS_KEY` | unset | Serve HTTPS; set both. Restart Hermes after replacing the certificate. |
+| `HERMES_RECEIVE_URL` | host of `HERMES_DOMAIN_URL` with the listen port | Base URL peers are told to back up to. Set it behind a proxy or port mapping. |
+
+A paired peer gets its repository with `POST /api/fleet/backup/repo`, authenticated like a heartbeat (`Authorization: Bearer <the peer's own secret>`). The body is `{}`, optionally with `node_id` and `repo_password`; the reply has `url`, `username` and `password`, and asking again returns the same ones. It is refused while receiving is off. Sending `repo_password` shares the restic password so this node can prune and check the repository (`""` withdraws it); use HTTPS for the Hermes API when doing so.
+
+The repository is tied to the secret the peer had when it was created, because any paired peer can register under another's node ID. After a peer regenerates its secret, its existing credentials keep working, but asking again is refused (409) until the receiver removes and re-adds the peer, which starts an empty repository.
 
 Without TLS, the rest-server password crosses the network in the clear (restic data itself stays encrypted): use TLS or a private network.
 

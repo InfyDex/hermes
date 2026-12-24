@@ -38,6 +38,10 @@ type ReceiveRepo struct {
 	// is set only when the sender opts in to sharing it, so that this
 	// node can prune and check the repository.
 	SealedRepoPassword string `json:"-"`
+	// SecretFingerprint identifies the Fleet secret the peer had when
+	// the repository was provisioned; its credentials are only handed
+	// out again to a caller holding that secret.
+	SecretFingerprint string `json:"-"`
 	// Retention drives the receiver-side forget; all zero means none.
 	Retention BackupRetention `json:"retention"`
 	CreatedAt time.Time       `json:"created_at"`

@@ -2,10 +2,12 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -43,6 +45,10 @@ type ReceiveConfig struct {
 	// (HERMES_RECEIVE_TLS_CERT, HERMES_RECEIVE_TLS_KEY).
 	TLSCert string
 	TLSKey  string
+	// PublicURL is the base URL peers are told to back up to
+	// (HERMES_RECEIVE_URL). Empty derives it from HERMES_DOMAIN_URL's
+	// host and the listen port.
+	PublicURL string
 }
 
 type BackupConfig struct {
@@ -217,6 +223,15 @@ func Load() (*Config, error) {
 	}
 	if envListen := os.Getenv("HERMES_RECEIVE_LISTEN"); envListen != "" {
 		cfg.Receive.Listen = envListen
+	}
+	if v := strings.TrimRight(os.Getenv("HERMES_RECEIVE_URL"), "/"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			// The value is not echoed: it may carry credentials.
+			return nil, fmt.Errorf("HERMES_RECEIVE_URL must be an http(s) URL without credentials, query or fragment")
+		}
+		cfg.Receive.PublicURL = v
 	}
 	cfg.Receive.TLSCert = os.Getenv("HERMES_RECEIVE_TLS_CERT")
 	cfg.Receive.TLSKey = os.Getenv("HERMES_RECEIVE_TLS_KEY")

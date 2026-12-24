@@ -1,0 +1,182 @@
+package backup
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/hermes-scheduler/hermes/internal/database"
+	"github.com/hermes-scheduler/hermes/internal/models"
+)
+
+var (
+	// ErrReceiveOff means this node does not accept backups.
+	ErrReceiveOff = errors.New("receiving backups is turned off")
+	// ErrReceiveUnavailable means receiving is on but not usable.
+	ErrReceiveUnavailable = errors.New("receiving backups is not configured")
+	// ErrPeerSecretChanged means the repository was provisioned to a
+	// different secret than the caller's.
+	ErrPeerSecretChanged = errors.New("the peer secret changed since the repository was provisioned; " +
+		"the receiving node must remove and re-add the peer")
+	// ErrBadRepoPassword rejects an unusable repository password.
+	ErrBadRepoPassword = errors.New("invalid repository password")
+)
+
+const (
+	receiveRepoName    = "main"
+	maxRepoPasswordLen = 1024
+)
+
+// ProvisionStore is what provisioning reads and writes.
+type ProvisionStore interface {
+	GetReceiveSettings() (models.ReceiveSettings, error)
+	GetReceiveRepoByPeer(peerID int64) (*models.ReceiveRepo, error)
+	CreateReceiveRepo(r *models.ReceiveRepo) error
+	UpdateReceiveRepo(r *models.ReceiveRepo) error
+}
+
+// ReceiveGrant tells a peer where and how to back up.
+type ReceiveGrant struct {
+	// URL is the repository URL without credentials.
+	URL      string `json:"url"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// Provisioner gives Fleet peers their receive repository.
+type Provisioner struct {
+	Store  ProvisionStore
+	Sealer *Sealer // nil when no backup key is set
+	// BaseURL is the receive server's public URL; see ReceiveBaseURL.
+	BaseURL string
+	// Sync, if set, makes a new repository reachable at once.
+	Sync func() error
+
+	mu sync.Mutex
+}
+
+// Provision returns the peer's repository, creating it on the first
+// call. A non-nil repoPassword replaces the shared restic password, and
+// an empty one withdraws it; nil leaves it alone. The caller must have
+// authenticated peer by its secret.
+func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*ReceiveGrant, error) {
+	settings, err := p.Store.GetReceiveSettings()
+	if err != nil {
+		return nil, err
+	}
+	if !settings.Enabled {
+		return nil, ErrReceiveOff
+	}
+	if p.Sealer == nil || p.BaseURL == "" {
+		return nil, ErrReceiveUnavailable
+	}
+	if repoPassword != nil && (len(*repoPassword) > maxRepoPasswordLen ||
+		strings.ContainsAny(*repoPassword, "\r\n\x00")) {
+		return nil, ErrBadRepoPassword
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	sum := sha256.Sum256([]byte("hermes-receive-peer\x00" + peer.PeerSecret))
+	fingerprint := hex.EncodeToString(sum[:])
+	repo, err := p.Store.GetReceiveRepoByPeer(peer.ID)
+	if err != nil {
+		return nil, err
+	}
+	if repo != nil && repo.SecretFingerprint != fingerprint {
+		return nil, ErrPeerSecretChanged
+	}
+	created := repo == nil
+	if created {
+		if repo, err = p.newRepo(peer.ID, fingerprint); err != nil {
+			return nil, err
+		}
+	}
+	password, err := p.Sealer.Open(repo.SealedRestPassword)
+	if err != nil {
+		return nil, fmt.Errorf("open rest-server password: %w", err)
+	}
+
+	changed := false
+	if repoPassword != nil {
+		sealed := ""
+		if *repoPassword != "" {
+			if sealed, err = p.Sealer.Seal(*repoPassword); err != nil {
+				return nil, err
+			}
+		}
+		repo.SealedRepoPassword, changed = sealed, true
+	}
+	switch {
+	case created:
+		err = p.Store.CreateReceiveRepo(repo)
+	case changed:
+		err = p.Store.UpdateReceiveRepo(repo)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if created && p.Sync != nil {
+		// The periodic sync retries and logs failures.
+		_ = p.Sync()
+	}
+	return &ReceiveGrant{
+		URL:      p.BaseURL + "/" + repo.RepoPath(),
+		Username: repo.Username,
+		Password: password,
+	}, nil
+}
+
+// newRepo builds a repository under a random user name, so that a new
+// peer never inherits the data a removed one left on disk.
+func (p *Provisioner) newRepo(peerID int64, fingerprint string) (*models.ReceiveRepo, error) {
+	buf := make([]byte, 8+32)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, err
+	}
+	sealed, err := p.Sealer.Seal(base64.RawURLEncoding.EncodeToString(buf[8:]))
+	if err != nil {
+		return nil, err
+	}
+	return &models.ReceiveRepo{
+		PeerID:             peerID,
+		Username:           "peer-" + hex.EncodeToString(buf[:8]),
+		RepoName:           receiveRepoName,
+		SealedRestPassword: sealed,
+		SecretFingerprint:  fingerprint,
+	}, nil
+}
+
+var _ ProvisionStore = (*database.DB)(nil)
+
+// ReceiveBaseURL is the URL peers use to reach the receive server:
+// publicURL if set, else the host of domainURL with the listen port,
+// over HTTPS when the receive server itself serves TLS. It returns ""
+// when neither gives an address.
+func ReceiveBaseURL(publicURL, domainURL, listen string, tls bool) string {
+	if publicURL != "" {
+		return strings.TrimRight(publicURL, "/")
+	}
+	u, err := url.Parse(domainURL)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	_, port, err := net.SplitHostPort(listen)
+	if n, convErr := strconv.Atoi(port); err != nil || convErr != nil || n <= 0 {
+		return ""
+	}
+	scheme := "http"
+	if tls {
+		scheme = "https"
+	}
+	return scheme + "://" + net.JoinHostPort(u.Hostname(), port)
+}

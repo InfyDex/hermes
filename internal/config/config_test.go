@@ -445,7 +445,7 @@ func TestLoadReceive(t *testing.T) {
 	t.Setenv("HERMES_SESSION_SECRET", testutil.SessionSecret)
 	dataDir := t.TempDir()
 	t.Setenv("HERMES_DATA_DIR", dataDir)
-	for _, k := range []string{"DATA_DIR", "LISTEN", "TLS_CERT", "TLS_KEY"} {
+	for _, k := range []string{"DATA_DIR", "LISTEN", "TLS_CERT", "TLS_KEY", "URL"} {
 		t.Setenv("HERMES_RECEIVE_"+k, "")
 	}
 	cfg, err := config.Load()
@@ -462,6 +462,18 @@ func TestLoadReceive(t *testing.T) {
 	if err != nil || cfg.Receive != want {
 		t.Fatalf("set = %+v, %v", cfg, err)
 	}
+
+	t.Setenv("HERMES_RECEIVE_URL", "https://backup.example/r/")
+	if cfg, err = config.Load(); err != nil || cfg.Receive.PublicURL != "https://backup.example/r" {
+		t.Fatalf("public URL = %+v, %v", cfg, err)
+	}
+	for _, bad := range []string{"backup.example", "ftp://x", "https://u:p@x", "https://x?a=1", "https://:8000"} {
+		t.Setenv("HERMES_RECEIVE_URL", bad)
+		if _, err := config.Load(); err == nil {
+			t.Errorf("HERMES_RECEIVE_URL=%q accepted", bad)
+		}
+	}
+	t.Setenv("HERMES_RECEIVE_URL", "")
 
 	for name, value := range map[string]string{"HERMES_RECEIVE_DATA_DIR": "relative", "HERMES_RECEIVE_TLS_KEY": ""} {
 		t.Run(name, func(t *testing.T) {

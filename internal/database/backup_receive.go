@@ -23,6 +23,7 @@ func (db *DB) migrateBackupReceive() error {
 		quota_bytes INTEGER NOT NULL DEFAULT 0,
 		sealed_rest_password TEXT NOT NULL,
 		sealed_repo_password TEXT NOT NULL DEFAULT '',
+		secret_fingerprint TEXT NOT NULL DEFAULT '',
 		keep_last INTEGER NOT NULL DEFAULT 0,
 		keep_daily INTEGER NOT NULL DEFAULT 0,
 		keep_weekly INTEGER NOT NULL DEFAULT 0,
@@ -32,7 +33,13 @@ func (db *DB) migrateBackupReceive() error {
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	// Ignore the error: the column already exists except in databases
+	// created before it was added.
+	db.conn.Exec(`ALTER TABLE receive_repos ADD COLUMN secret_fingerprint TEXT NOT NULL DEFAULT ''`)
+	return nil
 }
 
 // GetReceiveSettings returns the receive settings; a node that never
@@ -58,14 +65,15 @@ func (db *DB) SetReceiveEnabled(enabled bool) error {
 
 const receiveRepoColumns = `id, peer_id, username, repo_name, quota_bytes,
 	sealed_rest_password, sealed_repo_password,
-	keep_last, keep_daily, keep_weekly, keep_monthly, keep_yearly, created_at, updated_at`
+	keep_last, keep_daily, keep_weekly, keep_monthly, keep_yearly, created_at, updated_at, secret_fingerprint`
 
 func scanReceiveRepo(s interface{ Scan(...interface{}) error }) (models.ReceiveRepo, error) {
 	var r models.ReceiveRepo
 	err := s.Scan(&r.ID, &r.PeerID, &r.Username, &r.RepoName, &r.QuotaBytes,
 		&r.SealedRestPassword, &r.SealedRepoPassword,
 		&r.Retention.KeepLast, &r.Retention.KeepDaily, &r.Retention.KeepWeekly,
-		&r.Retention.KeepMonthly, &r.Retention.KeepYearly, &r.CreatedAt, &r.UpdatedAt)
+		&r.Retention.KeepMonthly, &r.Retention.KeepYearly, &r.CreatedAt, &r.UpdatedAt,
+		&r.SecretFingerprint)
 	return r, err
 }
 
@@ -128,11 +136,11 @@ func (db *DB) CreateReceiveRepo(r *models.ReceiveRepo) error {
 	result, err := db.conn.Exec(`
 		INSERT INTO receive_repos (peer_id, username, repo_name, quota_bytes,
 			sealed_rest_password, sealed_repo_password,
-			keep_last, keep_daily, keep_weekly, keep_monthly, keep_yearly, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			keep_last, keep_daily, keep_weekly, keep_monthly, keep_yearly, created_at, updated_at, secret_fingerprint)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.PeerID, r.Username, r.RepoName, r.QuotaBytes, r.SealedRestPassword, r.SealedRepoPassword,
 		r.Retention.KeepLast, r.Retention.KeepDaily, r.Retention.KeepWeekly,
-		r.Retention.KeepMonthly, r.Retention.KeepYearly, now, now)
+		r.Retention.KeepMonthly, r.Retention.KeepYearly, now, now, r.SecretFingerprint)
 	if isUniqueViolation(err) {
 		return fmt.Errorf("%w: peer %d or user %q already has a receive repository",
 			ErrDuplicateName, r.PeerID, r.Username)

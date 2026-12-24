@@ -349,6 +349,29 @@ func (m *Manager) AuthenticatePeerSecret(token string) bool {
 	return err == nil && peer != nil
 }
 
+// PeerByToken returns the peer that the bearer token identifies, or nil
+// when no peer, or more than one, holds that secret. Use it where the
+// caller's identity matters and not just membership.
+func (m *Manager) PeerByToken(token string) (*models.Peer, error) {
+	if token == "" {
+		return nil, nil
+	}
+	peers, err := m.db.ListPeers()
+	if err != nil {
+		return nil, err
+	}
+	var matched []models.Peer
+	for _, p := range peers {
+		if auth.SafeSecretEqual(token, p.PeerSecret) {
+			matched = append(matched, p)
+		}
+	}
+	if len(matched) != 1 {
+		return nil, nil
+	}
+	return &matched[0], nil
+}
+
 func (m *Manager) peerBySecret(secret string) (*models.Peer, error) {
 	peers, err := m.db.ListPeers()
 	if err != nil {
