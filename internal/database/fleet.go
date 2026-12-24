@@ -200,8 +200,17 @@ func (db *DB) UpdatePeerStatus(id int64, status models.PeerStatus, lastSeen *tim
 	return err
 }
 
+// DeletePeer removes a peer and revokes its receive credentials in one
+// transaction: either both go or neither does. The peer's backup data
+// on disk is left alone.
 func (db *DB) DeletePeer(id int64) error {
-	result, err := db.conn.Exec(`DELETE FROM peers WHERE id = ?`, id)
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // no-op after Commit
+
+	result, err := tx.Exec(`DELETE FROM peers WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -212,10 +221,10 @@ func (db *DB) DeletePeer(id int64) error {
 	if n == 0 {
 		return fmt.Errorf("peer not found")
 	}
-	// Removing a peer revokes its receive credentials. Its backup data
-	// on disk is left alone.
-	_, err = db.conn.Exec(`DELETE FROM receive_repos WHERE peer_id = ?`, id)
-	return err
+	if _, err := tx.Exec(`DELETE FROM receive_repos WHERE peer_id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type peerScanner interface {

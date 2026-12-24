@@ -77,9 +77,12 @@ func scanReceiveRepo(s interface{ Scan(...interface{}) error }) (models.ReceiveR
 	return r, err
 }
 
-// ListReceiveRepos returns all receive repositories by user name.
+// ListReceiveRepos returns the receive repositories of existing peers
+// by user name. A repository whose peer is gone is never listed, so it
+// is never served.
 func (db *DB) ListReceiveRepos() ([]models.ReceiveRepo, error) {
-	rows, err := db.conn.Query(`SELECT ` + receiveRepoColumns + ` FROM receive_repos ORDER BY username ASC`)
+	rows, err := db.conn.Query(`SELECT ` + receiveRepoColumns + ` FROM receive_repos
+		WHERE peer_id IN (SELECT id FROM peers) ORDER BY username ASC`)
 	if err != nil {
 		return nil, err
 	}

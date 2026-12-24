@@ -300,14 +300,18 @@ func (s *ReceiveServer) startInstance(repo models.ReceiveRepo) (*restInstance, e
 	out := prefixLog("rest-server[" + repo.Username + "]: ")
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = restServerStopTimeout
-	if err := cmd.Start(); err != nil {
+	done := make(chan struct{})
+	if err := startTied(cmd, func(err error) {
+		log.Printf("rest-server[%s] exited: %v", repo.Username, err)
+		close(done)
+	}); err != nil {
 		return nil, fmt.Errorf("start rest-server: %w", err)
 	}
 
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}
-	i := &restInstance{cmd: cmd, done: make(chan struct{}), handler: &httputil.ReverseProxy{
+	i := &restInstance{cmd: cmd, done: done, handler: &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", "rest-server"
 			// Forward exactly the path that was routed on.
@@ -319,11 +323,6 @@ func (s *ReceiveServer) startInstance(repo models.ReceiveRepo) (*restInstance, e
 			http.Error(w, "repository server unavailable", http.StatusServiceUnavailable)
 		},
 	}}
-	go func() {
-		err := cmd.Wait()
-		log.Printf("rest-server[%s] exited: %v", repo.Username, err)
-		close(i.done)
-	}()
 	return i, nil
 }
 

@@ -272,7 +272,7 @@ Without TLS, the rest-server password crosses the network in the clear (restic d
 
 Each peer gets its own `rest-server` (`--append-only --private-repos`) with its own password, behind one Hermes proxy on the listen address. A peer cannot delete or overwrite its backups, or reach another peer's repository. The repository named `main` of user `alpha` is `rest:http://alpha:PASSWORD@host:8000/alpha/main/` and is stored in `<data dir>/alpha/alpha/main`.
 
-The quota is per peer (`rest-server --max-size` limits a whole server instance, hence one each). It counts file and directory sizes, about 1 MB for an empty restic repository, and uploads beyond it are refused. Removing a repository stops its server but keeps the data.
+The quota is per peer (`rest-server --max-size` limits a whole server instance, hence one each). It counts file and directory sizes, about 1 MB for an empty restic repository, and uploads beyond it are refused. Removing a repository stops its server but keeps the data. Removing a peer removes its repository with it. On Linux the `rest-server` processes are also killed if Hermes itself dies without stopping them.
 
 ## Execution log retention
 
