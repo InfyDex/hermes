@@ -293,6 +293,19 @@ Once a day (`HERMES_RECEIVE_CHECK_CRON`, six fields, default `0 0 12 * * *`) the
 - restic locks keep a prune and a backup apart. The check waits up to 10 minutes for a running backup, and a Fleet backup waits up to 1 hour for the receiver (`--retry-lock`). Schedule them apart if your repositories take longer to check. Locks left by dead processes are removed with `restic unlock`.
 - A compromised sender cannot delete snapshots, but it can add ones with false timestamps so that keep counts drop the real ones.
 
+### Receive status
+
+The sender asks about a fleet destination with `GET /api/backups/destinations/{id}/receive-status` (admin auth). Hermes fetches it from the peer's `GET /api/fleet/backup/status`, which is authenticated like the repository request and only ever describes the caller's own repository:
+
+| Field | Meaning |
+|-------|---------|
+| `provisioned` | `false` if the peer holds no repository for this node. |
+| `quota_bytes`, `used_bytes` | Quota (`0` = none) and the size of the files held. |
+| `last_snapshot_at` | When the receiver last got a snapshot, by its own clock. |
+| `check` | `null` before the first check, else `status`, `checked_at`, `last_ok_at` and `pruned_at`. The message stays on the receiver. |
+
+Times that never happened are `0001-01-01T00:00:00Z`. An unreachable peer, or one with receiving turned off, gives `502`.
+
 ## Execution log retention
 
 Related housekeeping setting: `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) deletes execution log files older than the configured number of days. The sweep runs at startup and every 24 hours, removes only `job_<id>_<timestamp>.log` files directly in the logs directory, and never deletes the log of an execution that is still running. Execution records themselves are kept; the log view reports a missing log file gracefully.

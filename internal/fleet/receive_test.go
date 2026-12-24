@@ -94,3 +94,48 @@ func TestProvisionReceiveRepo(t *testing.T) {
 		t.Fatal("unknown peer accepted")
 	}
 }
+
+func TestReceiveStatus(t *testing.T) {
+	db := testutil.TestDB(t)
+	m, err := fleet.New(db, nil, config.ServerConfig{}, config.FleetConfig{NodeID: "sender"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := m.PeerSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, reply := http.StatusOK, `{"provisioned":true,"used_bytes":7,"check":{"status":"ok"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/fleet/backup/status" ||
+			r.Header.Get("Authorization") != "Bearer "+secret {
+			t.Errorf("request %s %s %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	}))
+	defer srv.Close()
+	peer := &models.Peer{NodeID: "b", Name: "Bee", Address: srv.URL, PeerSecret: "remote"}
+	if err := db.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	got, err := m.ReceiveStatus(ctx, peer.ID)
+	if err != nil || !got.Provisioned || got.UsedBytes != 7 || got.Check.Status != "ok" {
+		t.Fatalf("status = %+v, %v", got, err)
+	}
+	reply = `{"check":{"status":"<script>"}}`
+	if _, err := m.ReceiveStatus(ctx, peer.ID); err == nil || strings.Contains(err.Error(), "script") {
+		t.Fatalf("unknown check status: %v", err)
+	}
+	status = http.StatusForbidden
+	if _, err := m.ReceiveStatus(ctx, peer.ID); err == nil || !strings.Contains(err.Error(), "turned off") {
+		t.Fatalf("receiving off: %v", err)
+	}
+	srv.Close()
+	if _, err := m.ReceiveStatus(ctx, peer.ID); err == nil || !strings.Contains(err.Error(), "unreachable") ||
+		strings.Contains(err.Error(), secret) {
+		t.Fatalf("unreachable: %v", err)
+	}
+}

@@ -41,6 +41,7 @@ type ProvisionStore interface {
 	GetReceiveRepoByPeer(peerID int64) (*models.ReceiveRepo, error)
 	CreateReceiveRepo(r *models.ReceiveRepo) error
 	UpdateReceiveRepo(r *models.ReceiveRepo) error
+	GetReceiveCheck(repoID int64) (*models.ReceiveCheck, error)
 }
 
 // ReceiveGrant tells a peer where and how to back up.
@@ -59,6 +60,9 @@ type Provisioner struct {
 	BaseURL string
 	// Sync, if set, makes a new repository reachable at once.
 	Sync func() error
+	// RepoDir locates a repository on disk for Status; see
+	// ReceiveServer.RepoDir.
+	RepoDir func(*models.ReceiveRepo) string
 
 	mu sync.Mutex
 }
@@ -86,8 +90,7 @@ func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*Receiv
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	sum := sha256.Sum256([]byte("hermes-receive-peer\x00" + peer.PeerSecret))
-	fingerprint := hex.EncodeToString(sum[:])
+	fingerprint := secretFingerprint(peer.PeerSecret)
 	repo, err := p.Store.GetReceiveRepoByPeer(peer.ID)
 	if err != nil {
 		return nil, err
@@ -134,6 +137,12 @@ func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*Receiv
 		Username: repo.Username,
 		Password: password,
 	}, nil
+}
+
+// secretFingerprint is what ReceiveRepo.SecretFingerprint holds.
+func secretFingerprint(secret string) string {
+	sum := sha256.Sum256([]byte("hermes-receive-peer\x00" + secret))
+	return hex.EncodeToString(sum[:])
 }
 
 // newRepo builds a repository under a random user name, so that a new
