@@ -22,6 +22,7 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/executor"
 	"github.com/hermes-scheduler/hermes/internal/fleet"
 	"github.com/hermes-scheduler/hermes/internal/models"
+	"github.com/hermes-scheduler/hermes/internal/monitor"
 	"github.com/hermes-scheduler/hermes/internal/scheduler"
 )
 
@@ -37,6 +38,7 @@ type Web struct {
 	executor   *executor.Executor
 	fleet      *fleet.Manager
 	backup     *backup.Service
+	monitors   *monitor.Service
 	templates  map[string]*template.Template
 	loginTmpl  *template.Template
 	session    *auth.SessionStore
@@ -162,7 +164,7 @@ func (w *Web) loadTemplates() {
 		},
 	}
 
-	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore"}
+	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore", "monitors"}
 	for _, page := range pages {
 		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -330,6 +332,10 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/fleet/peers", w.fleetAddPeer).Methods("POST")
 	r.HandleFunc("/fleet/peers/{id}/delete", w.fleetDeletePeer).Methods("POST")
 	r.HandleFunc("/fleet/status", w.fleetStatusJSON).Methods("GET")
+
+	r.HandleFunc("/monitors", w.monitorsPage).Methods("GET")
+	r.HandleFunc("/monitors/{check}", w.monitorSave).Methods("POST")
+	r.HandleFunc("/monitors/{check}/run", w.monitorRun).Methods("POST")
 
 	r.HandleFunc("/backups", w.backupsPage).Methods("GET")
 	r.HandleFunc("/backups", w.backupCreate).Methods("POST")

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -200,8 +201,15 @@ func main() {
 		log.Printf("Warning: failed to schedule backup plans: %v", err)
 	}
 
+	// Scheduled health checks, according to their settings.
+	monitorService := monitor.NewService(db, monitors, sched, filepath.Dir(cfg.Database.Path))
+	if err := monitorService.ScheduleAll(); err != nil {
+		log.Printf("Warning: failed to schedule monitors: %v", err)
+	}
+
 	apiHandler := api.New(db, sched, exec, fleetMgr)
 	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy, cfg.Scripts.Directory, backupService)
+	webHandler.SetMonitors(monitorService)
 
 	webHandler.RegisterPublicRoutes(root)
 

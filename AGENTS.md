@@ -27,7 +27,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 - `internal/testutil/` — shared test helpers (excluded from the coverage gate).
 - `internal/web/` — Web UI handlers and templates.
 - `scripts/` — `check-coverage.sh` (the CI coverage gate) and `docker-cleanup.sh`.
-- `docs/` — fleet, Discord, email, backups, and branch-protection guides.
+- `docs/` — fleet, Discord, email, backups, monitoring, and branch-protection guides.
 
 ### Building / running the service (dev)
 

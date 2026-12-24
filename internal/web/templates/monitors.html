@@ -1,0 +1,117 @@
+{{ define "content" }}
+<div class="top-bar">
+    <h2>Monitors</h2>
+    <div class="actions">
+        <a href="/" class="btn">Back to Dashboard</a>
+    </div>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ range .Monitors }}
+<div class="card" id="{{ .Check }}">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">{{ .Title }}
+            {{ if not .Enabled }}<span class="badge badge-disabled">disabled</span>{{ end }}
+        </h3>
+        <form method="POST" action="/monitors/{{ .Check }}/run" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+            <button type="submit" class="btn btn-sm">Run now</button>
+        </form>
+    </div>
+
+    {{ with .Last }}
+        <p style="color:#8b949e;font-size:12px;margin:0 0 8px">Last run {{ formatTimeVal .At }}</p>
+        {{ if .Error }}<p style="color:#f85149;font-size:13px">{{ .Error }}</p>{{ end }}
+        {{ if .Results }}
+        <table>
+            <thead><tr><th>Subject</th><th>State</th><th>Message</th></tr></thead>
+            <tbody>
+            {{ range .Results }}
+                <tr>
+                    <td>{{ .Name }}</td>
+                    <td><span class="badge {{ if eq .Level "ok" }}badge-success{{ else if eq .Level "warn" }}badge-running{{ else }}badge-failed{{ end }}">{{ .Level }}</span></td>
+                    <td>{{ .Message }}</td>
+                </tr>
+            {{ end }}
+            </tbody>
+        </table>
+        {{ else if not .Error }}
+        <p style="color:#8b949e;font-size:13px">Nothing to report.</p>
+        {{ end }}
+    {{ else }}
+        <p style="color:#8b949e;font-size:13px">No result since the server started.</p>
+    {{ end }}
+
+    {{ if .Error }}<p style="color:#f85149;font-size:13px">{{ .Error }}</p>{{ end }}
+    <form method="POST" action="/monitors/{{ .Check }}">
+        <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+        <div class="form-group">
+            <label><input type="checkbox" name="enabled" value="on"{{ if .Enabled }} checked{{ end }}> Enabled</label>
+        </div>
+        <div class="form-group">
+            <label>Schedule (cron, seconds first)</label>
+            <input type="text" name="cron_expr" value="{{ .Cron }}" required>
+        </div>
+        {{ if eq .Check "backup-age" }}
+        <div class="form-group">
+            <label>Max age in hours (blank for the default)</label>
+            <input type="text" name="max_age_hours" value="{{ .MaxAgeHours }}" inputmode="numeric">
+        </div>
+        {{ range .Plans }}
+        <div class="form-group">
+            <label>Max age in hours of plan {{ .Name }} (blank for the above)</label>
+            <input type="text" name="plan_max_age_{{ .ID }}" value="{{ .Hours }}" inputmode="numeric">
+        </div>
+        {{ end }}
+        {{ end }}
+        {{ if or (eq .Check "disk") (eq .Check "disk-forecast") }}
+        <div class="form-group">
+            <label>Paths (one absolute path per line)</label>
+            <textarea name="paths" rows="3">{{ .Paths }}</textarea>
+        </div>
+        {{ end }}
+        {{ if eq .Check "disk" }}
+        <div class="form-row">
+            <div class="form-group">
+                <label>Warning at percent used</label>
+                <input type="text" name="warn_percent" value="{{ .WarnPercent }}" inputmode="numeric">
+            </div>
+            <div class="form-group">
+                <label>Critical at percent used</label>
+                <input type="text" name="crit_percent" value="{{ .CritPercent }}" inputmode="numeric">
+            </div>
+        </div>
+        {{ end }}
+        {{ if eq .Check "disk-forecast" }}
+        <div class="form-group">
+            <label>Warn when full within days</label>
+            <input type="text" name="warn_days" value="{{ .WarnDays }}" inputmode="numeric">
+        </div>
+        {{ end }}
+        {{ if eq .Check "mdstat" }}
+        <div class="form-group">
+            <label>mdstat file</label>
+            <input type="text" name="mdstat_path" value="{{ .MdstatPath }}">
+        </div>
+        {{ end }}
+        {{ if eq .Check "smart" }}
+        <div class="form-group">
+            <label>Devices (one per line, e.g. /dev/sda)</label>
+            <textarea name="devices" rows="3">{{ .Devices }}</textarea>
+        </div>
+        {{ end }}
+        <button type="submit" class="btn btn-primary">Save</button>
+    </form>
+</div>
+{{ end }}
+{{ end }}

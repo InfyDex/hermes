@@ -127,6 +127,9 @@ func (db *DB) migrate() error {
 	if err := db.migrateMonitorState(); err != nil {
 		return err
 	}
+	if err := db.migrateMonitorSettings(); err != nil {
+		return err
+	}
 	return db.migrateBackupRestoreTests()
 }
 
