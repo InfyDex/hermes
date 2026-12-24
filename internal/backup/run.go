@@ -216,6 +216,7 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo
 
 	args := buildBackupArgs(SourcesWithStaging(sources, stagingDir), excludes,
 		plan.BandwidthUpKbps, plan.BandwidthDownKbps)
+	args = slices.Insert(args, 1, "--tag", planTag(plan))
 	if repo.Type == DestinationTypeFleet {
 		// The receiving node locks the repository while it checks and
 		// prunes: wait instead of failing.

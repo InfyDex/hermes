@@ -187,7 +187,18 @@ func (c *ReceiveChecker) checkRepo(ctx context.Context, r models.ReceiveRepo, ch
 	if args == nil {
 		return
 	}
-	err = c.Restic.maintain(ctx, repo, args...)
+	// Only snapshots with a plan tag are forgotten, each plan on its
+	// own: untagged ones cannot be told apart by plan.
+	snapshots, err := c.Restic.Snapshots(ctx, repo, SnapshotFilter{})
+	if err != nil {
+		fail(err)
+		return
+	}
+	tags := planTags(snapshots)
+	if len(tags) == 0 {
+		return
+	}
+	err = c.Restic.maintain(ctx, repo, scopeForget(args, tags)...)
 	if err != nil {
 		fail(err)
 	} else {
