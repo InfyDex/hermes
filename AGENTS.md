@@ -14,7 +14,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 - `cmd/server/` — main entry point; wires config, DB, scheduler, runners, and the web + API handlers.
 - `internal/api/` — REST API handlers (`/api/*`, HTTP Basic Auth).
 - `internal/auth/` — session + Basic Auth middleware and login rate limiting.
-- `internal/backup/` — restic backups: destination validation and AES-256-GCM secret sealing (`HERMES_BACKUP_KEY`), repo test/init, scheduled backup plans (sources, excludes/presets, pre-steps, window, bandwidth, retention), run history, and run-log retention.
+- `internal/backup/` — restic backups: destination validation and AES-256-GCM secret sealing (`HERMES_BACKUP_KEY`), repo test/init, scheduled backup plans (sources, excludes/presets, pre-steps, window, bandwidth, retention), run history, run-log retention, and the store for repositories received from Fleet peers.
 - `internal/config/` — configuration loading from environment variables.
 - `internal/database/` — SQLite persistence layer.
 - `internal/executor/` — job execution engine.
@@ -46,6 +46,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
   `CGO_ENABLED=1 HERMES_SESSION_SECRET=test-secret-at-least-32-bytes-long ./scripts/check-coverage.sh`
   `HERMES_SESSION_SECRET` must be at least 32 bytes — the same check `config.Load` applies when the server starts. The gate excludes `cmd/server` and `internal/testutil`.
 - Restic integration tests (`internal/backup/restic_integration_test.go`) run against a real restic from `HERMES_TEST_RESTIC_BIN` or PATH and skip without one; use the version pinned in the `Dockerfile`.
+- Receive-server integration tests (`internal/backup/restserver_integration_test.go`) also need a real rest-server from `HERMES_TEST_RESTSERVER_BIN` or PATH and skip without one.
 - `go vet ./...` and `go build ./...` are quick sanity checks.
 
 ### Rules

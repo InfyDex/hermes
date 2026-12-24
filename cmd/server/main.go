@@ -133,6 +133,16 @@ func main() {
 		cfg.Backup.StagingDir, cfg.Logs.Directory,
 		backup.PreStepExecutor{StagingBase: cfg.Backup.StagingDir})
 
+	// Receiving backups from Fleet peers: off until enabled in the
+	// database, which is checked every few seconds.
+	receiveServer := backup.NewReceiveServer(db, backupSealer, backup.ReceiveConfig{
+		DataDir: cfg.Receive.DataDir,
+		Listen:  cfg.Receive.Listen,
+		TLSCert: cfg.Receive.TLSCert,
+		TLSKey:  cfg.Receive.TLSKey,
+	})
+	go receiveServer.Run(retentionStop, 10*time.Second)
+
 	// Backup run retention: sweep at boot and every 24h while the
 	// server runs, removing old run records and their log files.
 	// HERMES_BACKUP_RUN_RETENTION_DAYS=0 keeps them forever. The sweep
@@ -236,6 +246,7 @@ func main() {
 		close(retentionStop)
 		fleetMgr.Stop()
 		sched.Stop()
+		receiveServer.Stop()
 		server.Close()
 	}()
 

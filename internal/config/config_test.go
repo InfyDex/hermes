@@ -440,3 +440,35 @@ func TestLoadBackupRunRetentionDaysInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadReceive(t *testing.T) {
+	t.Setenv("HERMES_SESSION_SECRET", testutil.SessionSecret)
+	dataDir := t.TempDir()
+	t.Setenv("HERMES_DATA_DIR", dataDir)
+	for _, k := range []string{"DATA_DIR", "LISTEN", "TLS_CERT", "TLS_KEY"} {
+		t.Setenv("HERMES_RECEIVE_"+k, "")
+	}
+	cfg, err := config.Load()
+	if err != nil || cfg.Receive != (config.ReceiveConfig{DataDir: filepath.Join(dataDir, "backup-receive"), Listen: ":8000"}) {
+		t.Fatalf("defaults = %+v, %v", cfg, err)
+	}
+
+	t.Setenv("HERMES_RECEIVE_DATA_DIR", "/srv/receive/")
+	t.Setenv("HERMES_RECEIVE_LISTEN", "127.0.0.1:9000")
+	t.Setenv("HERMES_RECEIVE_TLS_CERT", "c.pem")
+	t.Setenv("HERMES_RECEIVE_TLS_KEY", "k.pem")
+	cfg, err = config.Load()
+	want := config.ReceiveConfig{DataDir: "/srv/receive", Listen: "127.0.0.1:9000", TLSCert: "c.pem", TLSKey: "k.pem"}
+	if err != nil || cfg.Receive != want {
+		t.Fatalf("set = %+v, %v", cfg, err)
+	}
+
+	for name, value := range map[string]string{"HERMES_RECEIVE_DATA_DIR": "relative", "HERMES_RECEIVE_TLS_KEY": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, value)
+			if _, err := config.Load(); err == nil {
+				t.Fatalf("%s=%q accepted", name, value)
+			}
+		})
+	}
+}

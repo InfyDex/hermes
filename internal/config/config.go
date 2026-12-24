@@ -27,6 +27,22 @@ type Config struct {
 	Notify   NotifyConfig
 	Fleet    FleetConfig
 	Backup   BackupConfig
+	Receive  ReceiveConfig
+}
+
+// ReceiveConfig configures the server that accepts backups from Fleet
+// peers. It only runs when receiving is enabled.
+type ReceiveConfig struct {
+	// DataDir holds the peers' repositories. Defaults to a
+	// "backup-receive" subdirectory of the data directory. Override
+	// with HERMES_RECEIVE_DATA_DIR.
+	DataDir string
+	// Listen is the address peers connect to (HERMES_RECEIVE_LISTEN).
+	Listen string
+	// TLSCert and TLSKey serve HTTPS; set both or neither
+	// (HERMES_RECEIVE_TLS_CERT, HERMES_RECEIVE_TLS_KEY).
+	TLSCert string
+	TLSKey  string
 }
 
 type BackupConfig struct {
@@ -112,6 +128,7 @@ func newConfig(dataDir string) *Config {
 			CacheDir:         filepath.Join(dataDir, "backup-cache"),
 			RunRetentionDays: 90,
 		},
+		Receive: ReceiveConfig{DataDir: filepath.Join(dataDir, "backup-receive"), Listen: ":8000"},
 	}
 }
 
@@ -131,6 +148,7 @@ func Load() (*Config, error) {
 		cfg.Scripts.Directory = filepath.Join(absDataDir, "scripts")
 		cfg.Backup.StagingDir = filepath.Join(absDataDir, "backup-staging")
 		cfg.Backup.CacheDir = filepath.Join(absDataDir, "backup-cache")
+		cfg.Receive.DataDir = filepath.Join(absDataDir, "backup-receive")
 	}
 
 	if envPort := os.Getenv("HERMES_PORT"); envPort != "" {
@@ -189,6 +207,21 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("HERMES_BACKUP_CACHE_DIR must be an absolute path")
 		}
 		cfg.Backup.CacheDir = filepath.Clean(envCache)
+	}
+	// The HERMES_RECEIVE_* settings are optional; see ReceiveConfig.
+	if envReceiveDir := os.Getenv("HERMES_RECEIVE_DATA_DIR"); envReceiveDir != "" {
+		if !filepath.IsAbs(envReceiveDir) {
+			return nil, fmt.Errorf("HERMES_RECEIVE_DATA_DIR must be an absolute path")
+		}
+		cfg.Receive.DataDir = filepath.Clean(envReceiveDir)
+	}
+	if envListen := os.Getenv("HERMES_RECEIVE_LISTEN"); envListen != "" {
+		cfg.Receive.Listen = envListen
+	}
+	cfg.Receive.TLSCert = os.Getenv("HERMES_RECEIVE_TLS_CERT")
+	cfg.Receive.TLSKey = os.Getenv("HERMES_RECEIVE_TLS_KEY")
+	if (cfg.Receive.TLSCert == "") != (cfg.Receive.TLSKey == "") {
+		return nil, fmt.Errorf("HERMES_RECEIVE_TLS_CERT and HERMES_RECEIVE_TLS_KEY must be set together")
 	}
 	// HERMES_BACKUP_RUN_RETENTION_DAYS is optional; unset keeps the
 	// default of 90 days. 0 keeps run records and logs forever;
