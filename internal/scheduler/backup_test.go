@@ -25,6 +25,9 @@ type fakeBackupRunner struct {
 	mu    sync.Mutex
 	fired []int64
 	fn    func(planID int64) (*models.BackupRun, error)
+
+	tested  []int64 // restore tests fired
+	testErr error
 }
 
 func (f *fakeBackupRunner) RunPlanScheduled(_ context.Context, planID int64) (*models.BackupRun, error) {

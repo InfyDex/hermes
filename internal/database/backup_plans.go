@@ -41,7 +41,8 @@ func (db *DB) migrateBackupPlans() error {
 	// databases created before it get the column here. The error is
 	// ignored when the column already exists, same pattern as the
 	// jobs ALTER statements in database.go.
-	db.conn.Exec(`ALTER TABLE backup_plans ADD COLUMN pre_steps TEXT NOT NULL DEFAULT '[]'`) // ignore error if column already exists
+	db.conn.Exec(`ALTER TABLE backup_plans ADD COLUMN pre_steps TEXT NOT NULL DEFAULT '[]'`)    // ignore error if column already exists
+	db.conn.Exec(`ALTER TABLE backup_plans ADD COLUMN restore_test INTEGER NOT NULL DEFAULT 0`) // same
 	return nil
 }
 
@@ -83,11 +84,11 @@ func (db *DB) CreateBackupPlan(p *models.BackupPlan) error {
 	result, err := db.conn.Exec(`
 		INSERT INTO backup_plans (name, destination_id, sources, excludes, exclude_presets,
 		                          pre_steps, cron_expr, enabled, bandwidth_up_kbps, bandwidth_down_kbps,
-		                          window_start, window_end, retention, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                          window_start, window_end, retention, created_at, updated_at, restore_test)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Name, p.DestinationID, sources, excludes, presets, preSteps,
 		p.CronExpr, p.Enabled, p.BandwidthUpKbps, p.BandwidthDownKbps,
-		p.WindowStart, p.WindowEnd, retention, p.CreatedAt, p.UpdatedAt)
+		p.WindowStart, p.WindowEnd, retention, p.CreatedAt, p.UpdatedAt, p.RestoreTest)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: %q", ErrDuplicateName, p.Name)
@@ -133,11 +134,11 @@ func (db *DB) UpdateBackupPlan(p *models.BackupPlan) error {
 	result, err := db.conn.Exec(`
 		UPDATE backup_plans SET name=?, destination_id=?, sources=?, excludes=?, exclude_presets=?,
 		    pre_steps=?, cron_expr=?, enabled=?, bandwidth_up_kbps=?, bandwidth_down_kbps=?,
-		    window_start=?, window_end=?, retention=?, updated_at=?
+		    window_start=?, window_end=?, retention=?, updated_at=?, restore_test=?
 		WHERE id=?`,
 		p.Name, p.DestinationID, sources, excludes, presets, preSteps,
 		p.CronExpr, p.Enabled, p.BandwidthUpKbps, p.BandwidthDownKbps,
-		p.WindowStart, p.WindowEnd, retention, p.UpdatedAt, p.ID)
+		p.WindowStart, p.WindowEnd, retention, p.UpdatedAt, p.RestoreTest, p.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: %q", ErrDuplicateName, p.Name)
@@ -180,7 +181,7 @@ func (db *DB) GetBackupPlan(id int64) (*models.BackupPlan, error) {
 	row := db.conn.QueryRow(`
 		SELECT id, name, destination_id, sources, excludes, exclude_presets, pre_steps,
 		       cron_expr, enabled, bandwidth_up_kbps, bandwidth_down_kbps,
-		       window_start, window_end, retention, created_at, updated_at
+		       window_start, window_end, retention, created_at, updated_at, restore_test
 		FROM backup_plans WHERE id = ?`, id)
 	p, err := scanBackupPlanRow(row)
 	if err == sql.ErrNoRows {
@@ -196,7 +197,7 @@ func (db *DB) ListBackupPlans() ([]models.BackupPlan, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, name, destination_id, sources, excludes, exclude_presets, pre_steps,
 		       cron_expr, enabled, bandwidth_up_kbps, bandwidth_down_kbps,
-		       window_start, window_end, retention, created_at, updated_at
+		       window_start, window_end, retention, created_at, updated_at, restore_test
 		FROM backup_plans ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
@@ -238,7 +239,7 @@ func scanBackupPlanFields(s backupPlanScanner) (models.BackupPlan, error) {
 	var sources, excludes, presets, preSteps, retention []byte
 	err := s.Scan(&p.ID, &p.Name, &p.DestinationID, &sources, &excludes, &presets, &preSteps,
 		&p.CronExpr, &p.Enabled, &p.BandwidthUpKbps, &p.BandwidthDownKbps,
-		&p.WindowStart, &p.WindowEnd, &retention, &p.CreatedAt, &p.UpdatedAt)
+		&p.WindowStart, &p.WindowEnd, &retention, &p.CreatedAt, &p.UpdatedAt, &p.RestoreTest)
 	if err != nil {
 		return p, err
 	}

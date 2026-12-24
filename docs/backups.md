@@ -78,6 +78,7 @@ A plan is a scheduled backup: which paths (sources) to copy to which destination
 | `enabled` | no | `false` unschedules the plan. |
 | `bandwidth_up_kbps`, `bandwidth_down_kbps` | no | Passed to restic as `--limit-rate`; `0` = unlimited. |
 | `window_start`, `window_end` | no | `"HH:MM"` daily window; both bounds or neither, both inclusive. A window whose end is earlier than its start crosses midnight (`22:00`–`06:00` covers 22:00 through 06:00 the next morning). |
+| `restore_test` | no | `true` runs a [monthly restore test](#monthly-restore-test). |
 | `retention` | no | `keep_last`, `keep_daily`, `keep_weekly`, `keep_monthly`, `keep_yearly`; applied with `restic forget` after a successful run. |
 
 **Sources and mounting.** Source paths are read from the machine running Hermes. In Docker they must be paths mounted into the Hermes container — a Docker volume, a bind mount, or a NAS/network mount passed through as a volume. A source that is not visible inside the container cannot be backed up.
@@ -151,6 +152,11 @@ All endpoints are under `/api` and require HTTP Basic Auth:
 | POST | `/api/backups/plans/{id}/run` | Run now in the background (`202`); ignores the daily window. |
 | GET | `/api/backups/plans/{id}/runs` | The plan's run history (`?limit=`, default 50, max 200). |
 | GET | `/api/backups/runs/{id}` | One run with the last 64 KiB of its log. |
+| GET | `/api/backups/plans/{id}/restore-test` | The plan's latest restore test. |
+| GET | `/api/backups/destinations/{id}/snapshots` | List snapshots (`?tag=`, `?host=`). |
+| GET | `/api/backups/destinations/{id}/snapshots/{snap}/files` | List one directory (`?dir=`, default `/`). |
+| POST | `/api/backups/destinations/{id}/snapshots/{snap}/restore` | [Restore](#restoring) below the restore root. |
+| GET | `/api/backups/destinations/{id}/snapshots/{snap}/download` | Download `?path=`. |
 
 Status codes: `400` validation error (including a plan whose `destination_id` does not exist), `404` unknown destination, plan or run, `409` duplicate name (destinations and plans, on create or rename), `503` backups disabled (no `HERMES_BACKUP_KEY`). Request bodies are limited to 16 KiB and unknown JSON fields are rejected.
 
@@ -208,7 +214,44 @@ Open **Backups** in the navigation (`/backups`) to list destinations with their 
 
 **Backup plans** (`/backup-plans`, linked from the destinations page) lists each plan with its destination, schedule, enabled state, last run and next run. From there you can create, edit and delete plans, start a run with **Run now** (ignores the daily window), and open **History**: the last 50 runs, each with its statistics and the last 64 KiB of its log. Without `HERMES_BACKUP_KEY` only history and Delete remain available.
 
-**Snapshots** (from the destinations list) browses a repository. In a snapshot you can download a file, or a directory as `.tar`, and restore the selected entries or the whole snapshot into a subdirectory of the restore root. Restore to path needs `HERMES_RESTORE_DIR` (an absolute directory the Hermes process can write to); existing files in the target are overwritten. Downloads work without it.
+**Snapshots** (from the destinations list) browses a repository; see [Restoring](#restoring).
+
+## Restoring
+
+### Restore root (`HERMES_RESTORE_DIR`)
+
+Restoring to a path writes on the machine running Hermes, and only below the directory named by `HERMES_RESTORE_DIR`: an absolute path the Hermes process can write to (in Docker, a mounted volume). Without it, restore to path is rejected (the API returns `503`); browsing and downloading work without it. All restore features need `HERMES_BACKUP_KEY`, which opens the repository password.
+
+### Web UI
+
+Open **Snapshots** for a destination, pick a snapshot and browse to the files. Download a single file, or a directory as `.tar`. To restore, select entries (or none for the whole snapshot) and name a subdirectory of the restore root; existing files there are overwritten.
+
+### API
+
+```bash
+# List snapshots (optional ?tag= and ?host=), then one directory of a snapshot
+curl -u admin:YOUR_PASSWORD http://localhost:4376/api/backups/destinations/1/snapshots
+curl -u admin:YOUR_PASSWORD "http://localhost:4376/api/backups/destinations/1/snapshots/SNAPSHOT_ID/files?dir=/srv/data"
+
+# Restore into <restore root>/recovered; "includes": [] restores everything
+curl -u admin:YOUR_PASSWORD -X POST http://localhost:4376/api/backups/destinations/1/snapshots/SNAPSHOT_ID/restore \
+  -H 'Content-Type: application/json' \
+  -d '{"includes": ["/srv/data/report.txt"], "target": "recovered"}'
+
+# Download a file (a directory arrives as a tar archive)
+curl -u admin:YOUR_PASSWORD -o report.txt \
+  "http://localhost:4376/api/backups/destinations/1/snapshots/SNAPSHOT_ID/download?path=/srv/data/report.txt"
+```
+
+`target` is a relative subdirectory without `..`. The restore response reports the `files` and `bytes` restored.
+
+### Monthly restore test
+
+A plan can opt in to a restore test with **Restore test** in the plan form, or `"restore_test": true` in the API (default `false`; like `enabled`, a `PUT` that omits it turns it off). It runs at 04:00 server time on the first day of each month while the plan is enabled. A month is not made up later if Hermes is not running at that time.
+
+The test reads up to 5 files (at most 10 MiB each, 20 MiB in total) from the snapshot of the plan's latest run with status `ok`, checks their sizes and discards the data. Nothing is written to disk and `HERMES_RESTORE_DIR` is not needed. It is a sample, not a full verification of the repository.
+
+The result is `ok`, `failed` or `skipped` (no snapshot, or no file small enough). The plan's **History** page and `GET /api/backups/plans/{id}/restore-test` show the latest one (`404` if the plan was never tested). A test interrupted by cancellation records nothing. While a test reads a repository, the retention step of any plan using the same destination waits for it.
 
 ## Execution log retention
 
@@ -217,6 +260,8 @@ Related housekeeping setting: `HERMES_LOG_RETENTION_DAYS` (default `0` = keep fo
 ## Alerts
 
 A failed backup run raises a critical alert, and a run with warnings (for example unreadable source files or a failed retention step) raises a warning. Alerts go to the web notifications and, when configured, to Discord and email. An alert is sent when the state of a plan changes, not on every run, and a recovery message follows the next clean run. If all external channels fail, delivery is retried at the next run in the same state. Messages name the plan and run ID only; details are in the run log.
+
+A failed [restore test](#monthly-restore-test) raises its own critical alert, cleared by the next successful test; a skipped test changes nothing. A failed delivery is retried at the next test or server start.
 
 ## Backup run retention
 

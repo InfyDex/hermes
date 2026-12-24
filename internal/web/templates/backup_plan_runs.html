@@ -84,6 +84,21 @@
 </div>
 {{ end }}
 
+{{ if and .Plan (or .Plan.RestoreTest .RestoreTest) }}
+<div class="card" style="margin-bottom:16px">
+    <p style="margin:0">
+        Restore test ({{ if .Plan.RestoreTest }}monthly{{ else }}off{{ end }}):
+        {{ with .RestoreTest }}
+        {{ if eq .Status "ok" }}<span class="badge badge-success">ok</span>
+        {{ else if eq .Status "failed" }}<span class="badge badge-failed">failed</span>
+        {{ else }}<span class="badge badge-disabled">skipped</span>{{ end }}
+        {{ formatTimeVal .TestedAt }}{{ if .SnapshotID }}, snapshot <code>{{ .SnapshotID }}</code>{{ end }}, files verified: {{ .Files }} ({{ formatBytes .Bytes }})
+        {{ if .Error }}<span style="color:#8b949e">{{ .Error }}</span>{{ end }}
+        {{ else }}no result yet{{ end }}
+    </p>
+</div>
+{{ end }}
+
 <div class="card">
     {{ if not .Runs }}
     <div class="empty-state"><p>No runs yet.{{ if not .Disabled }} Use Run now to start one.{{ end }}</p></div>

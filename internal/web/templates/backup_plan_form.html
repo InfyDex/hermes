@@ -72,6 +72,13 @@
                     run on schedule
                 </label>
             </div>
+            <div class="form-group">
+                <label>Restore test</label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#c9d1d9">
+                    <input type="checkbox" name="restore_test"{{ if .Plan.RestoreTest }} checked{{ end }} style="width:auto">
+                    verify a sample monthly (while enabled)
+                </label>
+            </div>
         </div>
         <div class="form-row">
             <div class="form-group">

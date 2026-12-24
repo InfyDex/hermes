@@ -28,6 +28,7 @@ type Scheduler struct {
 	mu          sync.Mutex
 	entries     map[int64]cron.EntryID
 	planEntries map[int64]cron.EntryID
+	testEntries map[int64]cron.EntryID // monthly restore tests, by plan
 }
 
 func New(db *database.DB, exec *executor.Executor) *Scheduler {
@@ -38,6 +39,7 @@ func New(db *database.DB, exec *executor.Executor) *Scheduler {
 		executor:    exec,
 		entries:     make(map[int64]cron.EntryID),
 		planEntries: make(map[int64]cron.EntryID),
+		testEntries: make(map[int64]cron.EntryID),
 	}
 }
 

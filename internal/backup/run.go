@@ -96,9 +96,6 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 		return nil, ErrRunAlreadyRunning
 	}
 	defer s.releaseRun(planID)
-	// A restore test holds a repository lock that would make retention
-	// fail; it is short and bounded, so wait for it.
-	s.waitRestoreTest(planID)
 
 	plan, err := s.db.GetBackupPlan(planID)
 	if err != nil {
@@ -153,6 +150,14 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 	// repository, and a failed forget does not undo the backup: the run
 	// stays ok and carries the reason as a warning.
 	if runErr == nil {
+		// forget needs the repository to itself, so wait for restore
+		// tests. The lock is kept until the run is recorded, so a test
+		// never picks a snapshot retention has just removed.
+		if forgetArgs(plan.Retention, destination.Prune) != nil {
+			lock := s.repoLock(plan.DestinationID)
+			lock.Lock()
+			defer lock.Unlock()
+		}
 		if retErr := s.applyRetention(ctx, plan, destination, repo, logFile); retErr != nil {
 			reason := strings.TrimSpace(scrubSecrets(retErr.Error(), repo))
 			logRunLine(logFile, "warning: retention failed: %s", reason)

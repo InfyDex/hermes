@@ -82,7 +82,10 @@ type Service struct {
 	preSteps    PreStepExecutor
 	runMu       sync.Mutex
 	runLocks    map[int64]bool
-	testLocks   map[int64]*sync.Mutex
+	testing     map[int64]bool          // plans with a restore test in flight
+	repoLocks   map[int64]*sync.RWMutex // by destination, see repoLock
+	// onRestoreTest is the OnRestoreTestFinished hook.
+	onRestoreTest func(*models.BackupPlan, *models.BackupRestoreTest, error)
 	// onRun is the OnRunFinished hook.
 	onRun func(*models.BackupPlan, *models.BackupRun, error)
 }
