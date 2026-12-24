@@ -32,14 +32,6 @@ func (db *DB) migrateBackupReceive() error {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
-	CREATE TABLE IF NOT EXISTS receive_maintenance (
-		repo_id INTEGER PRIMARY KEY,
-		status TEXT NOT NULL,
-		message TEXT NOT NULL DEFAULT '',
-		checked_at DATETIME NOT NULL,
-		last_ok_at DATETIME,
-		pruned_at DATETIME
-	);
 	`)
 	if err != nil {
 		return err
@@ -189,39 +181,6 @@ func (db *DB) UpdateReceiveRepo(r *models.ReceiveRepo) error {
 	}
 	r.UpdatedAt = now
 	return nil
-}
-
-// GetReceiveMaintenance returns the latest maintenance result of the
-// repository, or nil.
-func (db *DB) GetReceiveMaintenance(repoID int64) (*models.ReceiveMaintenance, error) {
-	m := models.ReceiveMaintenance{RepoID: repoID}
-	var lastOK, pruned sql.NullTime
-	err := db.conn.QueryRow(`SELECT status, message, checked_at, last_ok_at, pruned_at
-		FROM receive_maintenance WHERE repo_id = ?`, repoID).
-		Scan(&m.Status, &m.Message, &m.CheckedAt, &lastOK, &pruned)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if lastOK.Valid {
-		m.LastOKAt = &lastOK.Time
-	}
-	if pruned.Valid {
-		m.PrunedAt = &pruned.Time
-	}
-	return &m, nil
-}
-
-// SaveReceiveMaintenance replaces the repository's maintenance result.
-func (db *DB) SaveReceiveMaintenance(m *models.ReceiveMaintenance) error {
-	_, err := db.conn.Exec(`
-		INSERT OR REPLACE INTO receive_maintenance
-			(repo_id, status, message, checked_at, last_ok_at, pruned_at)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		m.RepoID, m.Status, m.Message, m.CheckedAt, m.LastOKAt, m.PrunedAt)
-	return err
 }
 
 // DeleteReceiveRepo forgets a repository and its credentials. The data

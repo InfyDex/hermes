@@ -139,7 +139,6 @@ func scrubSecrets(s string, repo Repo) string {
 const (
 	resticExitIncomplete     = 3
 	resticExitNotInitialised = 10
-	resticExitLocked         = 11
 	resticExitWrongPassword  = 12
 )
 

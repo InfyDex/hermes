@@ -445,11 +445,11 @@ func TestLoadReceive(t *testing.T) {
 	t.Setenv("HERMES_SESSION_SECRET", testutil.SessionSecret)
 	dataDir := t.TempDir()
 	t.Setenv("HERMES_DATA_DIR", dataDir)
-	for _, k := range []string{"DATA_DIR", "LISTEN", "TLS_CERT", "TLS_KEY", "URL", "CHECK_CRON"} {
+	for _, k := range []string{"DATA_DIR", "LISTEN", "TLS_CERT", "TLS_KEY", "URL"} {
 		t.Setenv("HERMES_RECEIVE_"+k, "")
 	}
 	cfg, err := config.Load()
-	if err != nil || cfg.Receive != (config.ReceiveConfig{DataDir: filepath.Join(dataDir, "backup-receive"), Listen: ":8000", CheckCron: "0 0 3 * * 0"}) {
+	if err != nil || cfg.Receive != (config.ReceiveConfig{DataDir: filepath.Join(dataDir, "backup-receive"), Listen: ":8000"}) {
 		t.Fatalf("defaults = %+v, %v", cfg, err)
 	}
 
@@ -457,9 +457,8 @@ func TestLoadReceive(t *testing.T) {
 	t.Setenv("HERMES_RECEIVE_LISTEN", "127.0.0.1:9000")
 	t.Setenv("HERMES_RECEIVE_TLS_CERT", "c.pem")
 	t.Setenv("HERMES_RECEIVE_TLS_KEY", "k.pem")
-	t.Setenv("HERMES_RECEIVE_CHECK_CRON", "0 30 1 * * *")
 	cfg, err = config.Load()
-	want := config.ReceiveConfig{DataDir: "/srv/receive", Listen: "127.0.0.1:9000", TLSCert: "c.pem", TLSKey: "k.pem", CheckCron: "0 30 1 * * *"}
+	want := config.ReceiveConfig{DataDir: "/srv/receive", Listen: "127.0.0.1:9000", TLSCert: "c.pem", TLSKey: "k.pem"}
 	if err != nil || cfg.Receive != want {
 		t.Fatalf("set = %+v, %v", cfg, err)
 	}

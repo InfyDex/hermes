@@ -20,27 +20,6 @@ type ReceiveSettings struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// Outcomes of the receiver's maintenance of a peer repository.
-const (
-	ReceiveCheckOK     = "ok"
-	ReceiveCheckFailed = "failed"
-	// ReceiveCheckLocked means the repository was in use, so nothing
-	// was checked.
-	ReceiveCheckLocked = "locked"
-)
-
-// ReceiveMaintenance is the latest maintenance result of a peer's
-// repository.
-type ReceiveMaintenance struct {
-	RepoID int64  `json:"repo_id"`
-	Status string `json:"status"`
-	// Message must not contain secrets.
-	Message   string     `json:"message"`
-	CheckedAt time.Time  `json:"checked_at"`
-	LastOKAt  *time.Time `json:"last_ok_at,omitempty"`
-	PrunedAt  *time.Time `json:"pruned_at,omitempty"`
-}
-
 // ReceiveRepo is the repository this node holds for one Fleet peer.
 // PeerID, Username and RepoName identify where the data lives and do
 // not change after creation.

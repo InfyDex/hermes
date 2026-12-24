@@ -208,31 +208,6 @@ func main() {
 		log.Printf("Warning: failed to schedule monitors: %v", err)
 	}
 
-	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())
-	maintainer := &backup.Maintainer{
-		Store:   db,
-		Sealer:  backupSealer,
-		Restic:  backup.Restic{CacheDir: cfg.Backup.CacheDir},
-		RepoDir: receiveServer.RepoDir,
-		Restart: receiveServer.Restart,
-		OnResult: func(repo models.ReceiveRepo, m models.ReceiveMaintenance) {
-			name := repo.Username
-			if peer, err := db.GetPeer(repo.PeerID); err == nil && peer != nil {
-				name = peer.Name
-			}
-			if result, report := monitor.ReceiveRepoResult(name, repo, m); report {
-				logAlertError(monitors.Report(result))
-			}
-		},
-	}
-	if err := sched.AddMonitor("receive-maintenance", cfg.Receive.CheckCron, true, func() {
-		if err := maintainer.Run(maintenanceCtx); err != nil {
-			log.Printf("Warning: maintenance of received backups: %v", err)
-		}
-	}); err != nil {
-		log.Printf("Warning: failed to schedule maintenance of received backups (HERMES_RECEIVE_CHECK_CRON): %v", err)
-	}
-
 	apiHandler := api.New(db, sched, exec, fleetMgr)
 	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy, cfg.Scripts.Directory, backupService)
 	webHandler.SetMonitors(monitorService)
@@ -287,7 +262,6 @@ func main() {
 		log.Println("Shutting down...")
 		close(retentionStop)
 		fleetMgr.Stop()
-		stopMaintenance() // before the scheduler waits for running jobs
 		sched.Stop()
 		receiveServer.Stop()
 		server.Close()
