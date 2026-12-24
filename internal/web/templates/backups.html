@@ -99,16 +99,28 @@
                 <select name="type">
                     <option value="local"{{ if eq .Edit.Type "local" }} selected{{ end }}>local</option>
                     <option value="s3"{{ if eq .Edit.Type "s3" }} selected{{ end }}>s3</option>
+                    <option value="fleet"{{ if eq .Edit.Type "fleet" }} selected{{ end }}>fleet peer</option>
                 </select>
             </div>
         </div>
         <div class="form-group">
-            <label>Location (absolute path for local, s3: URL for s3)</label>
-            <input type="text" name="location" value="{{ .Edit.Location }}" required>
+            <label>Location (absolute path for local, s3: URL for s3, set by the peer for fleet)</label>
+            <input type="text" name="location" value="{{ .Edit.Location }}">
         </div>
         <div class="form-group">
             <label>Region (s3 only, optional)</label>
             <input type="text" name="region" value="{{ .Edit.Region }}">
+        </div>
+        <div class="form-group">
+            <label>Peer (fleet only)</label>
+            <select name="peer_id">
+                <option value="">none</option>
+                {{ range .Peers }}<option value="{{ .ID }}"{{ if eq .ID $.Edit.PeerID }} selected{{ end }}>{{ .Name }}</option>{{ end }}
+            </select>
+        </div>
+        <div class="form-group">
+            <label><input type="checkbox" name="share_password" value="1"{{ if .Edit.SharePassword }} checked{{ end }}> Share the repository password with the peer (fleet only)</label>
+            <p style="color:#8b949e;font-size:13px;margin:4px 0 0">Lets the peer prune and check the repository. It can then read your backups.</p>
         </div>
         <div class="form-group">
             <label>Repository password</label>
@@ -148,16 +160,28 @@
                 <select name="type">
                     <option value="local" selected>local</option>
                     <option value="s3">s3</option>
+                    <option value="fleet">fleet peer</option>
                 </select>
             </div>
         </div>
         <div class="form-group">
-            <label>Location (absolute path for local, s3: URL for s3)</label>
-            <input type="text" name="location" required>
+            <label>Location (absolute path for local, s3: URL for s3, set by the peer for fleet)</label>
+            <input type="text" name="location">
         </div>
         <div class="form-group">
             <label>Region (s3 only, optional)</label>
             <input type="text" name="region">
+        </div>
+        <div class="form-group">
+            <label>Peer (fleet only)</label>
+            <select name="peer_id">
+                <option value="">none</option>
+                {{ range .Peers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}
+            </select>
+        </div>
+        <div class="form-group">
+            <label><input type="checkbox" name="share_password" value="1"> Share the repository password with the peer (fleet only)</label>
+            <p style="color:#8b949e;font-size:13px;margin:4px 0 0">Lets the peer prune and check the repository. It can then read your backups.</p>
         </div>
         <div class="form-group">
             <label>Repository password</label>

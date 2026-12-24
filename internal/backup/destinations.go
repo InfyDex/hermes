@@ -17,6 +17,7 @@ import (
 const (
 	DestinationTypeLocal = "local"
 	DestinationTypeS3    = "s3"
+	DestinationTypeFleet = "fleet"
 )
 
 // ErrBackupsDisabled is returned by the operations that seal or open
@@ -53,6 +54,10 @@ type DestinationInput struct {
 	AccessKey string `json:"access_key"`
 	SecretKey string `json:"secret_key"`
 	Region    string `json:"region"`
+	// PeerID and SharePassword apply to fleet destinations, whose
+	// location and keys come from the peer and are ignored here.
+	PeerID        int64 `json:"peer_id"`
+	SharePassword bool  `json:"share_password"`
 }
 
 // Service manages backup destinations: validation, secret sealing and
@@ -71,6 +76,9 @@ type Service struct {
 	// RestoreRoot confines API restores; empty falls back to
 	// HERMES_RESTORE_DIR.
 	RestoreRoot string
+	// Fleet provisions repositories on paired peers; nil rejects fleet
+	// destinations.
+	Fleet FleetProvisioner
 
 	// Backup-run support (RunPlan). stagingBase is the base directory
 	// for the per-run staging directories and logsDir is where run log
@@ -135,6 +143,11 @@ func (s *Service) Create(in DestinationInput) (*models.BackupDestination, error)
 			}
 		}
 	}
+	if in.Type == DestinationTypeFleet {
+		if err := s.provisionFleet(&d, in, in.Password, nil); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.db.CreateBackupDestination(&d); err != nil {
 		if isUniqueConstraintViolation(err) {
 			return nil, fmt.Errorf("%w: %q", ErrDuplicateName, d.Name)
@@ -155,10 +168,16 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 	if err != nil {
 		return nil, err
 	}
+	// The keys of a fleet destination are the peer's rest-server
+	// credentials: they never carry over to or from another type.
+	keep := *stored
+	if (stored.Type == DestinationTypeFleet) != (in.Type == DestinationTypeFleet) {
+		keep.SealedAccessKey, keep.SealedSecretKey = "", ""
+	}
 	err = validateDestination(in,
 		in.Password != "" || stored.SealedPassword != "",
-		in.AccessKey != "" || stored.SealedAccessKey != "",
-		in.SecretKey != "" || stored.SealedSecretKey != "")
+		in.AccessKey != "" || keep.SealedAccessKey != "",
+		in.SecretKey != "" || keep.SealedSecretKey != "")
 	if err != nil {
 		return nil, err
 	}
@@ -169,8 +188,8 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 		Location:        in.Location,
 		Region:          in.Region,
 		SealedPassword:  stored.SealedPassword,
-		SealedAccessKey: stored.SealedAccessKey,
-		SealedSecretKey: stored.SealedSecretKey,
+		SealedAccessKey: keep.SealedAccessKey,
+		SealedSecretKey: keep.SealedSecretKey,
 	}
 	if in.Password != "" {
 		if d.SealedPassword, err = s.sealer.Seal(in.Password); err != nil {
@@ -188,11 +207,30 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 				return nil, fmt.Errorf("backup: seal secret key: %w", err)
 			}
 		}
-	} else {
+	} else if d.Type == DestinationTypeLocal {
 		// A local repository has no key material: drop any keys kept
 		// from an s3 destination.
 		d.SealedAccessKey = ""
 		d.SealedSecretKey = ""
+	}
+	if d.Type == DestinationTypeFleet {
+		// An edit that changes nothing the peer cares about does not
+		// need the peer to be online; entering the password again
+		// fetches fresh credentials.
+		if stored.Type == d.Type && stored.PeerID == in.PeerID &&
+			stored.SharePassword == in.SharePassword && in.Password == "" {
+			d.Location, d.PeerID, d.SharePassword = stored.Location, stored.PeerID, stored.SharePassword
+		} else {
+			password := in.Password
+			if password == "" {
+				if password, err = s.sealer.Open(stored.SealedPassword); err != nil {
+					return nil, fmt.Errorf("backup: open password for destination %d: %w", id, err)
+				}
+			}
+			if err := s.provisionFleet(&d, in, password, stored); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := s.db.UpdateBackupDestination(&d); err != nil {
 		if isUniqueConstraintViolation(err) {
@@ -208,6 +246,10 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 		if err := s.db.ClearBackupDestinationTestResult(id); err != nil {
 			return nil, fmt.Errorf("backup: clear test result: %w", err)
 		}
+	}
+	// The previous peer no longer needs the repository password.
+	if stored.SharePassword && (d.Type != DestinationTypeFleet || d.PeerID != stored.PeerID) {
+		s.withdrawRepoPassword(stored.PeerID)
 	}
 	return s.Get(id)
 }
@@ -237,11 +279,15 @@ func (s *Service) List() ([]models.BackupDestination, error) {
 // Delete removes a destination. It works even when backups are
 // disabled because it touches no secrets.
 func (s *Service) Delete(id int64) error {
-	if _, err := s.Get(id); err != nil {
+	d, err := s.Get(id)
+	if err != nil {
 		return err
 	}
 	if err := s.db.DeleteBackupDestination(id); err != nil {
 		return fmt.Errorf("backup: delete destination: %w", err)
+	}
+	if d.SharePassword {
+		s.withdrawRepoPassword(d.PeerID)
 	}
 	return nil
 }
@@ -355,8 +401,13 @@ func validateDestination(in DestinationInput, hasPassword, hasAccessKey, hasSecr
 		if !strings.HasPrefix(in.Location, "s3:") {
 			return fmt.Errorf("%w: s3 location must start with \"s3:\", got %q", ErrInvalidDestination, in.Location)
 		}
+	case DestinationTypeFleet:
+		if in.PeerID <= 0 {
+			return fmt.Errorf("%w: a fleet destination needs a peer", ErrInvalidDestination)
+		}
 	default:
-		return fmt.Errorf("%w: type must be %q or %q, got %q", ErrInvalidDestination, DestinationTypeLocal, DestinationTypeS3, in.Type)
+		return fmt.Errorf("%w: type must be %q, %q or %q, got %q", ErrInvalidDestination,
+			DestinationTypeLocal, DestinationTypeS3, DestinationTypeFleet, in.Type)
 	}
 	if !hasPassword {
 		return fmt.Errorf("%w: repository password is required", ErrInvalidDestination)

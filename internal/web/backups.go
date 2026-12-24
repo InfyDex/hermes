@@ -6,9 +6,11 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/hermes-scheduler/hermes/internal/auth"
 	"github.com/hermes-scheduler/hermes/internal/backup"
+	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
 func (w *Web) backupsPage(wr http.ResponseWriter, r *http.Request) {
@@ -20,11 +22,26 @@ func (w *Web) backupsPage(wr http.ResponseWriter, r *http.Request) {
 	}
 	w.renderPage(wr, r, "backups", map[string]interface{}{
 		"Title":        "Backups",
+		"Peers":        w.backupPeers(),
 		"Destinations": destinations,
 		"Disabled":     !w.backup.Enabled(),
 		"Error":        r.URL.Query().Get("error"),
 		"Notice":       r.URL.Query().Get("notice"),
 	})
+}
+
+// backupPeers lists the paired peers a fleet destination can use. A
+// failure only empties the choice, so the page still loads.
+func (w *Web) backupPeers() []models.Peer {
+	if w.fleet == nil {
+		return nil
+	}
+	resp, err := w.fleet.ListPeersResponse()
+	if err != nil {
+		log.Printf("web: list fleet peers: %v", err)
+		return nil
+	}
+	return resp.Peers
 }
 
 func (w *Web) backupEditPage(wr http.ResponseWriter, r *http.Request) {
@@ -41,6 +58,7 @@ func (w *Web) backupEditPage(wr http.ResponseWriter, r *http.Request) {
 	destinations, _ := w.backup.List()
 	w.renderPage(wr, r, "backups", map[string]interface{}{
 		"Title":        "Edit " + d.Name,
+		"Peers":        w.backupPeers(),
 		"Destinations": destinations,
 		"Disabled":     !w.backup.Enabled(),
 		"Edit":         d,
@@ -168,6 +186,8 @@ func (w *Web) validateBackupCSRF(wr http.ResponseWriter, r *http.Request) bool {
 }
 
 func backupDestinationInputFromForm(r *http.Request) backup.DestinationInput {
+	// A missing or bad peer id stays 0 and fails validation.
+	peerID, _ := strconv.ParseInt(r.FormValue("peer_id"), 10, 64)
 	return backup.DestinationInput{
 		Name:      r.FormValue("name"),
 		Type:      r.FormValue("type"),
@@ -176,6 +196,9 @@ func backupDestinationInputFromForm(r *http.Request) backup.DestinationInput {
 		AccessKey: r.FormValue("access_key"),
 		SecretKey: r.FormValue("secret_key"),
 		Region:    r.FormValue("region"),
+
+		PeerID:        peerID,
+		SharePassword: r.FormValue("share_password") != "",
 	}
 }
 
@@ -189,6 +212,7 @@ func backupWebError(wr http.ResponseWriter, r *http.Request, err error) {
 		http.Error(wr, "not found", http.StatusNotFound)
 	case errors.Is(err, backup.ErrBackupsDisabled),
 		errors.Is(err, backup.ErrInvalidDestination),
+		errors.Is(err, backup.ErrFleetProvision),
 		errors.Is(err, backup.ErrDuplicateName):
 		http.Redirect(wr, r, "/backups?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 	default:

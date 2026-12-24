@@ -34,8 +34,10 @@ Jobs run as the same user as the Hermes server, so in principle a job could read
 | Field | Required | Notes |
 |-------|----------|-------|
 | `name` | yes | Unique; duplicates are rejected on create and on rename (`409`). |
-| `type` | yes | `local` or `s3`. |
-| `location` | yes | Local: absolute, clean path. S3: must start with `s3:`. |
+| `type` | yes | `local`, `s3` or `fleet`. |
+| `location` | local, s3 | Local: absolute, clean path. S3: must start with `s3:`. Fleet: set by the peer, input ignored. |
+| `peer_id` | fleet only | ID of the paired Fleet peer. |
+| `share_password` | no | Fleet only, default `false`; see below. |
 | `password` | yes | The restic repository password. Sealed at rest. |
 | `access_key`, `secret_key` | s3 only | Both required for S3 destinations; silently dropped for local ones. |
 | `region` | no | Passed to restic as `AWS_DEFAULT_REGION`. Not a secret. |
@@ -50,7 +52,15 @@ s3:https://s3.<region>.amazonaws.com/<bucket>/<prefix>
 
 S3-compatible backends (MinIO, Wasabi, Backblaze B2, ...) work the same way with their own endpoint URL. Access key and secret key are required; region is optional.
 
-**Secrets at rest and in transit to restic.** Secrets are handed to the restic child process through environment variables only (`RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `RESTIC_REPOSITORY`) — never through the command line. The child environment is an allowlist, so Hermes' own secrets are not inherited, and error messages and test results are scrubbed of secret values.
+**Fleet destinations.** Back up to a paired Fleet peer that has [receiving enabled](#receiving-backups-from-peers). On create, Hermes asks the peer for this node's repository and stores its URL (`rest:...`) and its rest-server user and password, sealed. Then use **Init** as usual. If the peer cannot be reached or refuses, nothing is saved (API: `502`).
+
+- One destination per peer: the peer holds one repository per node.
+- The peer is asked again when the peer or `share_password` changes, or a password is submitted. Re-enter the password to fetch new credentials, for example after the peer removed and re-added this node. Other edits work while the peer is offline.
+- `share_password` sends the repository password to the peer so it can prune and check the repository. **The peer can then read your backups.** Turning it off, changing the peer or type, or deleting the destination asks the peer to forget it. If the peer is unreachable during a delete or a change of peer or type, only a warning is logged and the peer keeps the password.
+- The repository is append-only, so plans skip `forget` and `prune`: their retention settings have no effect here.
+- A peer over its quota refuses new backups, including the lock file restic normally writes to read. Hermes therefore runs Test, snapshot listing, browsing, download, restore and restore tests with `--no-lock`. Do the same when using restic by hand: `restic --no-lock snapshots`.
+
+**Secrets at rest and in transit to restic.** Secrets are handed to the restic child process through environment variables only (`RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `RESTIC_REPOSITORY`; `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD` for fleet) — never through the command line. The child environment is an allowlist, so Hermes' own secrets are not inherited, and error messages and test results are scrubbed of secret values.
 
 **Updating.** On update, leaving a secret field empty keeps the stored value; the API and UI never reveal stored secrets (they expose `has_password`, `has_access_key`, `has_secret_key` flags only). Changing type, location, region or any secret clears the stored test result, so a changed destination never shows a stale "ok".
 

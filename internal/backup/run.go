@@ -149,7 +149,10 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 	// Retention only makes sense once the new snapshot is in the
 	// repository, and a failed forget does not undo the backup: the run
 	// stays ok and carries the reason as a warning.
-	if runErr == nil {
+	if runErr == nil && destination.Type == DestinationTypeFleet {
+		// The receiver is append-only and prunes on its own side.
+		logRunLine(logFile, "retention: left to the receiving peer, skipping restic forget")
+	} else if runErr == nil {
 		// forget needs the repository to itself, so wait for restore
 		// tests. The lock is kept until the run is recorded, so a test
 		// never picks a snapshot retention has just removed.
