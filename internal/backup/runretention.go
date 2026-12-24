@@ -28,7 +28,9 @@ const maxRunRetentionDays = 36500
 //
 // A run is old when it started before the cutoff and is no longer
 // marked "running": a run that may still be writing its record or log
-// is never touched. For every old run the log file
+// is never touched. The newest successful run of each plan is kept
+// too, with its log, so the backup-age monitor still knows when the
+// plan last succeeded. For every old run the log file
 // backup-<planID>-<runID>.log under the run's log directory is removed
 // and then the record is deleted.
 //

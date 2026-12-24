@@ -217,7 +217,7 @@ func TestPruneRunsMissingLogsDir(t *testing.T) {
 	old := time.Now().UTC().Add(-100 * 24 * time.Hour)
 	// No log file and no log directory: the run row is still pruned and
 	// the missing directory is not an error.
-	r := seedRun(t, f, plan.ID, old, models.BackupRunStatusOK, true)
+	r := seedRun(t, f, plan.ID, old, models.BackupRunStatusFailed, true)
 
 	removed, err := f.svc.PruneRuns(90)
 	if err != nil {
@@ -245,7 +245,7 @@ func TestPruneRunsLogsDirNotADirectory(t *testing.T) {
 		t.Fatalf("write logs file: %v", err)
 	}
 	old := time.Now().UTC().Add(-100 * 24 * time.Hour)
-	r := seedRun(t, f, plan.ID, old, models.BackupRunStatusOK, true)
+	r := seedRun(t, f, plan.ID, old, models.BackupRunStatusFailed, true)
 
 	removed, err := f.svc.PruneRuns(90)
 	if err != nil {
@@ -308,7 +308,7 @@ func TestPruneRunsWithoutRunDirectories(t *testing.T) {
 		t.Fatalf("create plan: %v", err)
 	}
 	old := time.Now().UTC().Add(-100 * 24 * time.Hour)
-	r := &models.BackupRun{PlanID: p.ID, StartedAt: old, Status: models.BackupRunStatusOK}
+	r := &models.BackupRun{PlanID: p.ID, StartedAt: old, Status: models.BackupRunStatusFailed}
 	if err := db.CreateBackupRun(r); err != nil {
 		t.Fatalf("CreateBackupRun: %v", err)
 	}
