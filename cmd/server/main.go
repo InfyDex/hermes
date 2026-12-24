@@ -253,11 +253,14 @@ func main() {
 	}
 	apiRouter.Handle("/fleet/handshake", auth.PeerAuthMiddleware(peerSecret)(http.HandlerFunc(apiHandler.FleetHandshake))).Methods("POST")
 	apiRouter.Handle("/fleet/heartbeat", auth.PeerHeartbeatMiddleware(fleetMgr.AuthenticatePeerSecret)(http.HandlerFunc(apiHandler.FleetHeartbeat))).Methods("POST")
+	receiveURL := backup.ReceiveBaseURL(cfg.Receive.PublicURL, cfg.Server.DomainURL,
+		cfg.Receive.Listen, cfg.Receive.TLSCert != "")
+	webHandler.SetReceive(web.ReceiveInfo{Listen: cfg.Receive.Listen, URL: receiveURL,
+		Available: backupSealer != nil, RepoDir: receiveServer.RepoDir})
 	provisioner := &backup.Provisioner{
-		Store:  db,
-		Sealer: backupSealer,
-		BaseURL: backup.ReceiveBaseURL(cfg.Receive.PublicURL, cfg.Server.DomainURL,
-			cfg.Receive.Listen, cfg.Receive.TLSCert != ""),
+		Store:   db,
+		Sealer:  backupSealer,
+		BaseURL: receiveURL,
 		Sync:    receiveServer.Sync,
 		RepoDir: receiveServer.RepoDir,
 	}

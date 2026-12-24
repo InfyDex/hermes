@@ -267,6 +267,8 @@ The result is `ok`, `failed` or `skipped` (no snapshot, or no file small enough)
 
 A node can hold append-only restic repositories for its Fleet peers. It is off until receiving is enabled, and needs `HERMES_BACKUP_KEY` and the `rest-server` binary on PATH (bundled in the Docker image). Changes to the settings or repositories are picked up within 10 seconds.
 
+The **Receive** page of the Web UI turns receiving on and off, shows the listen address, and lists each peer's usage, quota, last snapshot and last check. A repository appears there once the peer has created it (by adding a fleet destination); its quota (in GiB, blank for no limit) and the retention the receiver applies can then be set.
+
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `HERMES_RECEIVE_DATA_DIR` | `backup-receive` in the data directory | Where peers' data is stored (absolute path) |

@@ -39,6 +39,7 @@ type Web struct {
 	fleet      *fleet.Manager
 	backup     *backup.Service
 	monitors   *monitor.Service
+	receive    *ReceiveInfo
 	templates  map[string]*template.Template
 	loginTmpl  *template.Template
 	session    *auth.SessionStore
@@ -164,7 +165,7 @@ func (w *Web) loadTemplates() {
 		},
 	}
 
-	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore", "monitors"}
+	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore", "monitors", "receive"}
 	for _, page := range pages {
 		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -336,6 +337,10 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/monitors", w.monitorsPage).Methods("GET")
 	r.HandleFunc("/monitors/{check}", w.monitorSave).Methods("POST")
 	r.HandleFunc("/monitors/{check}/run", w.monitorRun).Methods("POST")
+
+	r.HandleFunc("/receive", w.receivePage).Methods("GET")
+	r.HandleFunc("/receive/settings", w.receiveSettings).Methods("POST")
+	r.HandleFunc("/receive/repos/{id}", w.receiveLimits).Methods("POST")
 
 	r.HandleFunc("/backups", w.backupsPage).Methods("GET")
 	r.HandleFunc("/backups", w.backupCreate).Methods("POST")

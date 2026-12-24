@@ -1,0 +1,104 @@
+{{ define "content" }}
+<div class="top-bar">
+    <h2>Receive backups</h2>
+    <div class="actions">
+        <a href="/backups" class="btn">Backups</a>
+        <a href="/" class="btn">Back to Dashboard</a>
+    </div>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ if not .Info.Available }}
+<div class="card" style="border-color:#d29922">
+    <p style="margin:0;color:#8b949e;font-size:14px">Receiving needs <code>HERMES_BACKUP_KEY</code> (at least 32 bytes). Set it and restart the server.</p>
+</div>
+{{ end }}
+
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Settings</h3>
+        {{ if .Enabled }}<span class="badge badge-success">on</span>{{ else }}<span class="badge badge-disabled">off</span>{{ end }}
+    </div>
+    <p style="color:#8b949e;font-size:13px;margin:0 0 12px">Listen address: <code>{{ .Info.Listen }}</code>{{ if .Info.URL }} · peers back up to <code>{{ .Info.URL }}</code>{{ end }}</p>
+    <form method="POST" action="/receive/settings">
+        <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
+        <div class="form-group">
+            <label><input type="checkbox" name="enabled" value="1"{{ if .Enabled }} checked{{ end }}> Accept backups from Fleet peers</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Save settings</button>
+    </form>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Peer repositories</h3>
+    </div>
+    {{ if not .Peers }}
+    <div class="empty-state">
+        <p>No peer has a repository yet. One is created when a paired peer adds a fleet destination for this node.</p>
+    </div>
+    {{ else }}
+    <table>
+        <thead>
+            <tr><th>Peer</th><th>Used / quota</th><th>Last snapshot</th><th>Last check</th><th>Last ok</th><th>Last prune</th><th>Password shared</th></tr>
+        </thead>
+        <tbody>
+        {{ range .Peers }}
+            <tr>
+                <td>{{ .Name }}</td>
+                <td>{{ if .UsageKnown }}{{ formatBytes .UsedBytes }}{{ else }}unknown{{ end }} / {{ if .QuotaBytes }}{{ formatBytes .QuotaBytes }}{{ else }}no limit{{ end }}</td>
+                <td>{{ if not .UsageKnown }}unknown{{ else if .LastSnapshot }}{{ .LastSnapshot }}{{ else }}-{{ end }}</td>
+                <td>
+                    {{ with .Check }}
+                        <span class="badge {{ if eq .Status "ok" }}badge-success{{ else if eq .Status "failed" }}badge-failed{{ else }}badge-disabled{{ end }}">{{ .Status }}</span>
+                        {{ if .IntegrityOnly }}<span style="color:#d29922;font-size:12px">integrity only</span>{{ end }}
+                        <span style="color:#8b949e;font-size:12px">{{ formatTimeVal .CheckedAt }}</span>
+                        {{ if .Message }}<div style="color:#8b949e;font-size:12px">{{ .Message }}</div>{{ end }}
+                    {{ else }}
+                        <span style="color:#8b949e;font-size:13px">never checked</span>
+                    {{ end }}
+                </td>
+                <td>{{ if .LastOK }}{{ .LastOK }}{{ else }}-{{ end }}</td>
+                <td>{{ if .LastPruned }}{{ .LastPruned }}{{ else }}-{{ end }}</td>
+                <td>{{ if .PasswordShared }}yes{{ else }}no{{ end }}</td>
+            </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    {{ end }}
+</div>
+
+{{ range .Peers }}
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Limits for {{ .Name }}</h3>
+    </div>
+    <form method="POST" action="/receive/repos/{{ .ID }}">
+        <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+        <div class="form-group">
+            <label>Quota (GiB, blank for no limit)</label>
+            <input type="text" name="quota_gib" value="{{ .QuotaGiB }}" inputmode="decimal">
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>Keep last</label><input type="number" min="0" name="keep_last" value="{{ .Retention.KeepLast }}"></div>
+            <div class="form-group"><label>Keep daily</label><input type="number" min="0" name="keep_daily" value="{{ .Retention.KeepDaily }}"></div>
+            <div class="form-group"><label>Keep weekly</label><input type="number" min="0" name="keep_weekly" value="{{ .Retention.KeepWeekly }}"></div>
+            <div class="form-group"><label>Keep monthly</label><input type="number" min="0" name="keep_monthly" value="{{ .Retention.KeepMonthly }}"></div>
+            <div class="form-group"><label>Keep yearly</label><input type="number" min="0" name="keep_yearly" value="{{ .Retention.KeepYearly }}"></div>
+        </div>
+        <p style="color:#8b949e;font-size:13px;margin:0 0 12px">All zero keeps every snapshot. Pruning needs the peer to share its repository password.</p>
+        <button type="submit" class="btn btn-primary">Save limits</button>
+    </form>
+</div>
+{{ end }}
+{{ end }}

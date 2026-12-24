@@ -62,14 +62,8 @@ func (p *Provisioner) Status(peer models.Peer) (*ReceiveStatus, error) {
 	}
 
 	status := &ReceiveStatus{Provisioned: true, QuotaBytes: repo.QuotaBytes}
-	dir := p.RepoDir(repo)
-	// The quota covers everything below the user's directory, two
-	// levels above the repository; see ReceiveServer.RepoDir.
-	if status.UsedBytes, err = dirSize(filepath.Dir(filepath.Dir(dir))); err != nil {
-		return nil, fmt.Errorf("measure repository: %w", err)
-	}
-	if status.LastSnapshotAt, err = lastSnapshot(dir); err != nil {
-		return nil, fmt.Errorf("list snapshots: %w", err)
+	if status.UsedBytes, status.LastSnapshotAt, err = RepoUsage(p.RepoDir(repo)); err != nil {
+		return nil, err
 	}
 	check, err := p.Store.GetReceiveCheck(repo.ID)
 	if err != nil {
@@ -81,6 +75,20 @@ func (p *Provisioner) Status(peer models.Peer) (*ReceiveStatus, error) {
 			IntegrityOnly: check.IntegrityOnly}
 	}
 	return status, nil
+}
+
+// RepoUsage is how many bytes count against the quota of the repository
+// in repoDir and when it last got a snapshot, zero if never.
+func RepoUsage(repoDir string) (used int64, last time.Time, err error) {
+	// The quota covers everything below the user's directory, two
+	// levels above the repository; see ReceiveServer.RepoDir.
+	if used, err = dirSize(filepath.Dir(filepath.Dir(repoDir))); err != nil {
+		return 0, last, fmt.Errorf("measure repository: %w", err)
+	}
+	if last, err = lastSnapshot(repoDir); err != nil {
+		return 0, last, fmt.Errorf("list snapshots: %w", err)
+	}
+	return used, last, nil
 }
 
 // dirSize sums the files below root. Files may vanish while it walks,

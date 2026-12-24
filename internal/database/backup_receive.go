@@ -194,6 +194,24 @@ func (db *DB) UpdateReceiveRepo(r *models.ReceiveRepo) error {
 	return nil
 }
 
+// UpdateReceiveRepoLimits replaces only the quota and retention, so
+// that an edit by the admin never undoes a password the peer changed or
+// withdrew meanwhile.
+func (db *DB) UpdateReceiveRepoLimits(id, quotaBytes int64, k models.BackupRetention) error {
+	if quotaBytes < 0 || k.KeepLast < 0 || k.KeepDaily < 0 || k.KeepWeekly < 0 || k.KeepMonthly < 0 || k.KeepYearly < 0 {
+		return fmt.Errorf("%w: quota and retention must not be negative", models.ErrInvalidReceiveRepo)
+	}
+	result, err := db.conn.Exec(`
+		UPDATE receive_repos SET quota_bytes=?,
+			keep_last=?, keep_daily=?, keep_weekly=?, keep_monthly=?, keep_yearly=?, updated_at=?
+		WHERE id=?`,
+		quotaBytes, k.KeepLast, k.KeepDaily, k.KeepWeekly, k.KeepMonthly, k.KeepYearly, time.Now().UTC(), id)
+	if err != nil {
+		return err
+	}
+	return requireReceiveRow(result, id)
+}
+
 // DeleteReceiveRepo forgets a repository and its credentials. The data
 // on disk is left alone.
 func (db *DB) DeleteReceiveRepo(id int64) error {
