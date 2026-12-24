@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// Repo describes a restic repository. Type is "local" or "s3";
-// Location is the repository path or S3 URL. Password, AccessKey,
+// Repo describes a restic repository. Type is "local", "s3" or "fleet";
+// Location is the repository path, S3 URL or REST URL. For fleet,
+// AccessKey and SecretKey are the rest-server user and password. Password, AccessKey,
 // SecretKey and Region are plaintext secrets: they are handed to
 // restic through environment variables only, never through argv,
 // errors or logs.
@@ -104,11 +105,15 @@ func resticEnv(repo Repo, cacheDir string) []string {
 	if repo.Password != "" {
 		env = append(env, "RESTIC_PASSWORD="+repo.Password)
 	}
+	userVar, keyVar := "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"
+	if repo.Type == DestinationTypeFleet {
+		userVar, keyVar = "RESTIC_REST_USERNAME", "RESTIC_REST_PASSWORD"
+	}
 	if repo.AccessKey != "" {
-		env = append(env, "AWS_ACCESS_KEY_ID="+repo.AccessKey)
+		env = append(env, userVar+"="+repo.AccessKey)
 	}
 	if repo.SecretKey != "" {
-		env = append(env, "AWS_SECRET_ACCESS_KEY="+repo.SecretKey)
+		env = append(env, keyVar+"="+repo.SecretKey)
 	}
 	if repo.Region != "" {
 		env = append(env, "AWS_DEFAULT_REGION="+repo.Region)
@@ -154,6 +159,17 @@ func scrubbedTail(output []byte, repo Repo) string {
 		runes = runes[len(runes)-stderrTailMax:]
 	}
 	return strings.TrimSpace(string(runes))
+}
+
+// readArgs builds the argv of a read-only restic command. On a fleet
+// repository it adds --no-lock: rest-server refuses the lock file of a
+// peer over its quota (507), and reading must keep working. args must
+// start with the subcommand.
+func readArgs(repo Repo, args ...string) []string {
+	if repo.Type != DestinationTypeFleet {
+		return args
+	}
+	return append([]string{args[0], "--no-lock"}, args[1:]...)
 }
 
 func (r Restic) run(ctx context.Context, repo Repo, args ...string) ([]byte, []byte, error) {
@@ -231,7 +247,7 @@ func (r Restic) Init(ctx context.Context, repo Repo) error {
 // retries an unreachable backend). All failures are reported as
 // outcomes with a scrubbed message; the call itself does not fail.
 func (r Restic) Test(ctx context.Context, repo Repo) TestResult {
-	stdout, stderr, err := r.run(ctx, repo, "cat", "config")
+	stdout, stderr, err := r.run(ctx, repo, readArgs(repo, "cat", "config")...)
 	if err == nil {
 		return TestResult{Outcome: OutcomeOK}
 	}

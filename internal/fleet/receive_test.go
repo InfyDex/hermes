@@ -1,0 +1,96 @@
+package fleet_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/hermes-scheduler/hermes/internal/config"
+	"github.com/hermes-scheduler/hermes/internal/fleet"
+	"github.com/hermes-scheduler/hermes/internal/models"
+	"github.com/hermes-scheduler/hermes/internal/testutil"
+)
+
+func TestProvisionReceiveRepo(t *testing.T) {
+	db := testutil.TestDB(t)
+	m, err := fleet.New(db, nil, config.ServerConfig{}, config.FleetConfig{NodeID: "sender"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := m.PeerSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, reply := http.StatusOK, `{"url":"http://p/u/main","username":"u","password":"pw"}`
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/fleet/backup/repo" || r.Header.Get("Authorization") != "Bearer "+secret {
+			t.Errorf("request %s %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	}))
+	defer srv.Close()
+	peer := &models.Peer{NodeID: "b", Name: "Bee", Address: srv.URL, PeerSecret: "remote"}
+	if err := db.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	grant, err := m.ProvisionReceiveRepo(ctx, peer.ID, nil)
+	if err != nil || grant.Username != "u" || grant.Password != "pw" {
+		t.Fatalf("grant = %+v, %v", grant, err)
+	}
+	var sent map[string]interface{}
+	if err := json.Unmarshal([]byte(body), &sent); err != nil || sent["node_id"] != "sender" {
+		t.Fatalf("body = %s", body)
+	}
+	if _, ok := sent["repo_password"]; ok {
+		t.Fatalf("password sent without opt-in: %s", body)
+	}
+	empty := ""
+	if _, err := m.ProvisionReceiveRepo(ctx, peer.ID, &empty); err != nil || !strings.Contains(body, `"repo_password":""`) {
+		t.Fatalf("withdrawal body = %s, %v", body, err)
+	}
+
+	pw := "repo-secret"
+	// Whatever the peer answers is not repeated, even if it echoes.
+	reply = `{"error":"echo repo-secret"}`
+	for code, want := range map[int]string{
+		401: "pair it again",
+		403: "turned off",
+		409: "secret changed",
+		503: "not configured",
+		500: "status 500",
+		200: "", // checked below
+	} {
+		status = code
+		_, err := m.ProvisionReceiveRepo(ctx, peer.ID, &pw)
+		if code == 200 {
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), pw) {
+			t.Errorf("%d: %v", code, err)
+		}
+	}
+	status, reply = 200, "not json "+pw
+	if _, err := m.ProvisionReceiveRepo(ctx, peer.ID, &pw); err == nil || strings.Contains(err.Error(), pw) {
+		t.Fatalf("bad reply: %v", err)
+	}
+
+	srv.Close()
+	_, err = m.ProvisionReceiveRepo(ctx, peer.ID, &pw)
+	if err == nil || !strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), pw) ||
+		strings.Contains(err.Error(), secret) {
+		t.Fatalf("unreachable: %v", err)
+	}
+	if _, err := m.ProvisionReceiveRepo(ctx, 999, nil); err == nil {
+		t.Fatal("unknown peer accepted")
+	}
+}

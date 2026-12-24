@@ -141,7 +141,7 @@ func (r Restic) Restore(ctx context.Context, repo Repo, snapshotID string, inclu
 		args = append(args, "--include", globEscaper.Replace(inc))
 	}
 	var stdout bytes.Buffer
-	stderr, err := r.runGroup(ctx, repo, &stdout, args...)
+	stderr, err := r.runGroup(ctx, repo, &stdout, readArgs(repo, args...)...)
 	if err != nil {
 		return RestoreResult{}, runErr(ctx, "restore", stderr, err, repo)
 	}
@@ -187,7 +187,7 @@ func (r Restic) Dump(ctx context.Context, repo Repo, snapshotID, filePath string
 		args = append(args, "--archive", "tar")
 	}
 	args = append(args, snapshotID, "--", filePath)
-	stderr, err := r.runGroup(ctx, repo, w, args...)
+	stderr, err := r.runGroup(ctx, repo, w, readArgs(repo, args...)...)
 	if err != nil {
 		return runErr(ctx, "dump", stderr, err, repo)
 	}

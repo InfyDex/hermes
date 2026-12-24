@@ -35,14 +35,16 @@ func (db *DB) migrateBackups() error {
 	// true so an existing destination keeps pruning. The error is
 	// ignored when the column already exists, same pattern as the
 	// backup_plans pre_steps ALTER.
-	db.conn.Exec(`ALTER TABLE backup_destinations ADD COLUMN prune INTEGER NOT NULL DEFAULT 1`) // ignore error if column already exists
+	db.conn.Exec(`ALTER TABLE backup_destinations ADD COLUMN prune INTEGER NOT NULL DEFAULT 1`)          // ignore error if column already exists
+	db.conn.Exec(`ALTER TABLE backup_destinations ADD COLUMN peer_id INTEGER NOT NULL DEFAULT 0`)        // ignore error if column already exists
+	db.conn.Exec(`ALTER TABLE backup_destinations ADD COLUMN share_password INTEGER NOT NULL DEFAULT 0`) // ignore error if column already exists
 	return nil
 }
 
 func (db *DB) ListBackupDestinations() ([]models.BackupDestination, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, name, type, location, sealed_password, sealed_access_key, sealed_secret_key,
-		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message, prune
+		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message, prune, peer_id, share_password
 		FROM backup_destinations ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
@@ -63,7 +65,7 @@ func (db *DB) ListBackupDestinations() ([]models.BackupDestination, error) {
 func (db *DB) GetBackupDestination(id int64) (*models.BackupDestination, error) {
 	row := db.conn.QueryRow(`
 		SELECT id, name, type, location, sealed_password, sealed_access_key, sealed_secret_key,
-		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message, prune
+		       region, created_at, updated_at, last_test_at, last_test_ok, last_test_message, prune, peer_id, share_password
 		FROM backup_destinations WHERE id = ?`, id)
 	d, err := scanBackupDestinationRow(row)
 	if err == sql.ErrNoRows {
@@ -87,10 +89,10 @@ func (db *DB) CreateBackupDestination(d *models.BackupDestination) error {
 	// SetBackupDestinationPrune is what flags an append-only one.
 	result, err := db.conn.Exec(`
 		INSERT INTO backup_destinations (name, type, location, sealed_password, sealed_access_key,
-		                                 sealed_secret_key, region, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                                 sealed_secret_key, region, peer_id, share_password, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.Name, d.Type, d.Location, d.SealedPassword, d.SealedAccessKey, d.SealedSecretKey,
-		d.Region, d.CreatedAt, d.UpdatedAt)
+		d.Region, d.PeerID, d.SharePassword, d.CreatedAt, d.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -111,10 +113,11 @@ func (db *DB) UpdateBackupDestination(d *models.BackupDestination) error {
 	// flagged the repository append-only.
 	_, err := db.conn.Exec(`
 		UPDATE backup_destinations SET name=?, type=?, location=?, sealed_password=?,
-		    sealed_access_key=?, sealed_secret_key=?, region=?, updated_at=?
+		    sealed_access_key=?, sealed_secret_key=?, region=?, peer_id=?, share_password=?,
+		    updated_at=?
 		WHERE id=?`,
 		d.Name, d.Type, d.Location, d.SealedPassword, d.SealedAccessKey, d.SealedSecretKey,
-		d.Region, d.UpdatedAt, d.ID)
+		d.Region, d.PeerID, d.SharePassword, d.UpdatedAt, d.ID)
 	return err
 }
 
@@ -182,7 +185,8 @@ func scanBackupDestinationFields(s backupDestinationScanner) (models.BackupDesti
 	var d models.BackupDestination
 	var lastTestAt sql.NullTime
 	err := s.Scan(&d.ID, &d.Name, &d.Type, &d.Location, &d.SealedPassword, &d.SealedAccessKey,
-		&d.SealedSecretKey, &d.Region, &d.CreatedAt, &d.UpdatedAt, &lastTestAt, &d.LastTestOK, &d.LastTestMessage, &d.Prune)
+		&d.SealedSecretKey, &d.Region, &d.CreatedAt, &d.UpdatedAt, &lastTestAt, &d.LastTestOK, &d.LastTestMessage, &d.Prune,
+		&d.PeerID, &d.SharePassword)
 	if err != nil {
 		return d, err
 	}

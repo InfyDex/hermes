@@ -57,7 +57,7 @@ func (r Restic) Snapshots(ctx context.Context, repo Repo, filter SnapshotFilter)
 	if filter.Host != "" {
 		args = append(args, "--host", filter.Host)
 	}
-	stdout, stderr, err := r.run(ctx, repo, args...)
+	stdout, stderr, err := r.run(ctx, repo, readArgs(repo, args...)...)
 	if err != nil {
 		return nil, runErr(ctx, "snapshots", stderr, err, repo)
 	}
@@ -127,7 +127,7 @@ func (r Restic) ListFiles(ctx context.Context, repo Repo, snapshotID, dir string
 		return nil, fmt.Errorf("backup: directory %q is not an absolute path without NUL bytes", dir)
 	}
 	args := []string{"ls", "--json", snapshotID, "--", dir}
-	stdout, stderr, err := r.run(ctx, repo, args...)
+	stdout, stderr, err := r.run(ctx, repo, readArgs(repo, args...)...)
 	if err != nil {
 		return nil, runErr(ctx, "ls", stderr, err, repo)
 	}

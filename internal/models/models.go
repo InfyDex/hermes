@@ -130,14 +130,20 @@ type FleetPeersResponse struct {
 // hold SealedPassword/SealedAccessKey/SealedSecretKey ciphertexts
 // produced by internal/backup; they are never marshalled to JSON.
 type BackupDestination struct {
-	ID              int64      `json:"id"`
-	Name            string     `json:"name"`
-	Type            string     `json:"type"` // "local" or "s3"
-	Location        string     `json:"location"`
-	SealedPassword  string     `json:"-"`
-	SealedAccessKey string     `json:"-"`
-	SealedSecretKey string     `json:"-"`
-	Region          string     `json:"region"`
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	Type            string `json:"type"` // "local", "s3" or "fleet"
+	Location        string `json:"location"`
+	SealedPassword  string `json:"-"`
+	SealedAccessKey string `json:"-"`
+	SealedSecretKey string `json:"-"`
+	Region          string `json:"region"`
+	// PeerID is the Fleet peer holding a "fleet" destination; its
+	// rest-server user and password are stored as the access and secret
+	// key. SharePassword says the repository password was shared with
+	// that peer so it can prune and check the repository.
+	PeerID          int64      `json:"peer_id,omitempty"`
+	SharePassword   bool       `json:"share_password,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	LastTestAt      *time.Time `json:"last_test_at,omitempty"`

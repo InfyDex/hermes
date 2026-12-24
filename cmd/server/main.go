@@ -133,6 +133,7 @@ func main() {
 		backup.Restic{CacheDir: cfg.Backup.CacheDir},
 		cfg.Backup.StagingDir, cfg.Logs.Directory,
 		backup.PreStepExecutor{StagingBase: cfg.Backup.StagingDir})
+	backupService.Fleet = fleetMgr
 
 	// Receiving backups from Fleet peers: off until enabled in the
 	// database, which is checked every few seconds.

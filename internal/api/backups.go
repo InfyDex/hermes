@@ -35,6 +35,8 @@ type backupDestinationResponse struct {
 	HasPassword     bool       `json:"has_password"`
 	HasAccessKey    bool       `json:"has_access_key"`
 	HasSecretKey    bool       `json:"has_secret_key"`
+	PeerID          int64      `json:"peer_id,omitempty"`
+	SharePassword   bool       `json:"share_password,omitempty"`
 }
 
 func backupDestinationResponseFor(d *models.BackupDestination) backupDestinationResponse {
@@ -52,6 +54,8 @@ func backupDestinationResponseFor(d *models.BackupDestination) backupDestination
 		HasPassword:     d.SealedPassword != "",
 		HasAccessKey:    d.SealedAccessKey != "",
 		HasSecretKey:    d.SealedSecretKey != "",
+		PeerID:          d.PeerID,
+		SharePassword:   d.SharePassword,
 	}
 }
 
@@ -215,6 +219,8 @@ func backupErrorStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, backup.ErrInvalidDestination):
 		return http.StatusBadRequest
+	case errors.Is(err, backup.ErrFleetProvision):
+		return http.StatusBadGateway
 	default:
 		return http.StatusInternalServerError
 	}
