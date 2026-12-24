@@ -20,6 +20,7 @@ Hermes Scheduler is a single Go service (Go 1.22, CGO) — Web UI, REST API, cro
 - `internal/executor/` — job execution engine.
 - `internal/fleet/` — multi-node peer registry and heartbeat.
 - `internal/models/` — data models.
+- `internal/monitor/` — health checks and alerts on state change (failed and partial backup runs).
 - `internal/notifier/` — Discord / SMTP notifications.
 - `internal/runners/` — pluggable runner interface plus the Shell and Docker implementations.
 - `internal/scheduler/` — cron scheduler.

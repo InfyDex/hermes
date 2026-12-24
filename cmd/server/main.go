@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -19,6 +20,8 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/executor"
 	"github.com/hermes-scheduler/hermes/internal/fleet"
+	"github.com/hermes-scheduler/hermes/internal/models"
+	"github.com/hermes-scheduler/hermes/internal/monitor"
 	"github.com/hermes-scheduler/hermes/internal/notifier"
 	"github.com/hermes-scheduler/hermes/internal/runners"
 	"github.com/hermes-scheduler/hermes/internal/scheduler"
@@ -158,6 +161,20 @@ func main() {
 			}
 		}()
 	}
+
+	// Alert on failed and partial backup runs, including those a crash
+	// left behind.
+	monitors := monitor.New(db, notif)
+	logAlertError := func(err error) {
+		if err != nil {
+			log.Printf("Warning: failed to alert: %v", err)
+		}
+	}
+	backupService.OnRunFinished(func(plan *models.BackupPlan, run *models.BackupRun, runErr error) {
+		result := monitor.BackupRunResult(plan, run, runErr)
+		go func() { logAlertError(monitors.Report(result)) }()
+	})
+	go func() { logAlertError(monitors.Evaluate(context.Background(), monitor.BackupRuns{Store: db})) }()
 
 	// Backup plans fire through the scheduler: install the runner that
 	// runs them and register the plans that exist when the server

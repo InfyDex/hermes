@@ -214,6 +214,10 @@ Open **Backups** in the navigation (`/backups`) to list destinations with their 
 
 Related housekeeping setting: `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) deletes execution log files older than the configured number of days. The sweep runs at startup and every 24 hours, removes only `job_<id>_<timestamp>.log` files directly in the logs directory, and never deletes the log of an execution that is still running. Execution records themselves are kept; the log view reports a missing log file gracefully.
 
+## Alerts
+
+A failed backup run raises a critical alert, and a run with warnings (for example unreadable source files or a failed retention step) raises a warning. Alerts go to the web notifications and, when configured, to Discord and email. An alert is sent when the state of a plan changes, not on every run, and a recovery message follows the next clean run. If all external channels fail, delivery is retried at the next run in the same state. Messages name the plan and run ID only; details are in the run log.
+
 ## Backup run retention
 
 `HERMES_BACKUP_RUN_RETENTION_DAYS` (default `90`) deletes backup run records and their log files older than the configured number of days; `0` keeps them forever (negative or non-numeric values fail at startup). The sweep runs at startup and every 24 hours, never deletes a run that is still `running`, and also removes orphan `backup-<planID>-<runID>.log` files whose run record no longer exists. Run history older than the cutoff disappears from the API and the run view reports a missing log file gracefully.
