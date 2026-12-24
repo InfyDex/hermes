@@ -209,6 +209,7 @@ func main() {
 
 	apiHandler := api.New(db, sched, exec, fleetMgr)
 	webHandler := web.New(db, sched, exec, fleetMgr, sessionStore, limiter, &cfg.Auth, cfg.Server, cfg.Server.TrustProxy, cfg.Scripts.Directory, backupService)
+	webHandler.SetMonitors(monitorService)
 
 	webHandler.RegisterPublicRoutes(root)
 

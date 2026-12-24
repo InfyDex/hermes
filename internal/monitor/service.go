@@ -7,6 +7,7 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
@@ -42,6 +43,49 @@ type Service struct {
 	manager *Manager
 	sched   Scheduler
 	dataDir string
+
+	mu   sync.Mutex
+	last map[string]LastRun
+}
+
+// LastRun is what the latest run of a check found. It is kept in memory
+// only, so a check has none until it runs after a restart.
+type LastRun struct {
+	At      time.Time
+	Results []Result
+	Error   string // why the check could not be completed, if it could not
+}
+
+// LastRun returns the latest run of a check.
+func (s *Service) LastRun(check string) (LastRun, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.last[check]
+	return r, ok
+}
+
+// recorder keeps the results of a check before they are reported.
+// Errors of the reporting are left out: they can name alert endpoints.
+type recorder struct {
+	service *Service
+	name    string
+	check   Check
+}
+
+// Run implements Check.
+func (r recorder) Run(ctx context.Context) ([]Result, error) {
+	results, err := r.check.Run(ctx)
+	last := LastRun{At: time.Now(), Results: results}
+	if err != nil {
+		last.Error = err.Error()
+	}
+	r.service.mu.Lock()
+	defer r.service.mu.Unlock()
+	if r.service.last == nil {
+		r.service.last = map[string]LastRun{}
+	}
+	r.service.last[r.name] = last
+	return results, err
 }
 
 // NewService returns a Service. dataDir is the directory the disk
@@ -191,7 +235,7 @@ func (s *Service) run(ctx context.Context, m models.MonitorSettings) error {
 	if err := s.Validate(m); err != nil {
 		return err
 	}
-	return s.manager.Evaluate(ctx, s.check(m))
+	return s.manager.Evaluate(ctx, recorder{service: s, name: m.Check, check: s.check(m)})
 }
 
 // check builds the Check of validated settings.
