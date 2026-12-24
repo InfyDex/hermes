@@ -82,6 +82,7 @@ type Service struct {
 	preSteps    PreStepExecutor
 	runMu       sync.Mutex
 	runLocks    map[int64]bool
+	testLocks   map[int64]*sync.Mutex
 }
 
 // NewService returns a Service. sealer may be nil (backups disabled);

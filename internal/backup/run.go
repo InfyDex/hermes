@@ -96,6 +96,9 @@ func (s *Service) RunPlan(ctx context.Context, planID int64) (*models.BackupRun,
 		return nil, ErrRunAlreadyRunning
 	}
 	defer s.releaseRun(planID)
+	// A restore test holds a repository lock that would make retention
+	// fail; it is short and bounded, so wait for it.
+	s.waitRestoreTest(planID)
 
 	plan, err := s.db.GetBackupPlan(planID)
 	if err != nil {
