@@ -26,6 +26,7 @@ var (
 type mdArray struct {
 	name                               string
 	inactive, faulty, degraded, extern bool
+	broken                             bool
 	sync                               string // resync, recovery, reshape or ""
 }
 
@@ -59,6 +60,8 @@ func (c Mdstat) Run(context.Context) ([]Result, error) {
 		switch {
 		case a.inactive:
 			r.Level, r.Message = Crit, "The array is inactive."
+		case a.broken:
+			r.Level, r.Message = Crit, "The array is broken."
 		case a.faulty:
 			r.Level, r.Message = Crit, "The array has a failed device."
 		case a.degraded && a.sync == "":
@@ -86,6 +89,7 @@ func parseMdstat(data string) []mdArray {
 			arrays = append(arrays, mdArray{
 				name:     m[1],
 				inactive: len(fields) > 0 && fields[0] == "inactive",
+				broken:   len(fields) > 0 && fields[0] == "broken",
 				faulty:   strings.Contains(m[2], "(F)"),
 			})
 			current = len(arrays) - 1

@@ -36,6 +36,9 @@ md6 : active raid0 sdr1[1] sdq1[0]
 md7 : inactive sds1[0](S)
       976630464 blocks super 1.2
 
+md8 : broken raid0 sdv1[1] sdu1[0]
+      1953259520 blocks super 1.2 512k chunks
+
 md127 : inactive sdu[1](S) sdt[0](S)
       5288 blocks super external:imsm
 
@@ -69,6 +72,7 @@ func TestMdstatLevels(t *testing.T) {
 		"mdstat:md5": OK,   // scrub
 		"mdstat:md6": OK,   // raid0 has no member status
 		"mdstat:md7": Crit, // inactive
+		"mdstat:md8": Crit, // lost member, no other marker
 	}
 	if len(got) != len(want) {
 		t.Errorf("got %v", got)
