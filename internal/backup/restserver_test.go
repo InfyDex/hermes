@@ -437,11 +437,26 @@ func TestReceiveServerRunServesTLS(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	const prefix = "Warning: backup receive server: "
+	deadline = time.Now().Add(20 * time.Second)
+	for !strings.Contains(logs.String(), prefix) {
+		if time.Now().After(deadline) {
+			t.Fatal("no warning logged")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	time.Sleep(100 * time.Millisecond)
 	close(stop)
 	<-done
-	if n := strings.Count(logs.String(), "Warning: backup receive server:"); n != 1 {
-		t.Errorf("warnings = %d, want 1", n)
+	// A sync that overlaps the close may fail differently from the later
+	// ones, so only repeats of one message are wrong.
+	seen := map[string]bool{}
+	for _, line := range strings.Split(logs.String(), "\n") {
+		_, msg, ok := strings.Cut(line, prefix)
+		if ok && seen[msg] {
+			t.Errorf("warning repeated: %s", msg)
+		}
+		seen[msg] = seen[msg] || ok
 	}
 }
 

@@ -163,14 +163,17 @@ func TestReceiveProvisionPeersAreSeparate(t *testing.T) {
 	}
 }
 
-// Any paired peer knows this node's secret and so can handshake under
-// another peer's node ID; that must not yield the other's repository.
+// The handshake refuses to replace a peer's secret; should a record
+// change anyway, that must still not yield the peer's repository.
 func TestReceiveProvisionRefusesTakenOverPeer(t *testing.T) {
 	f := newReceiveFixture(t)
 	victim := f.grant("alpha-secret", `{"repo_password":"victim-repo-password"}`)
 	before := f.repos()[0].SealedRepoPassword
 
-	f.pair("alpha", "attacker-secret")
+	if err := f.db.UpsertPeer(&models.Peer{NodeID: "alpha", Name: "alpha",
+		Address: "http://alpha.test:4376", PeerSecret: "attacker-secret"}); err != nil {
+		t.Fatal(err)
+	}
 	rr := f.post("attacker-secret", `{"repo_password":"attacker"}`)
 	if rr.Code != http.StatusConflict || strings.Contains(rr.Body.String(), victim.Password) {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())

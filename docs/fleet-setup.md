@@ -128,10 +128,12 @@ services:
 | Handshake failed | Check URL, firewall, and that the remote peer secret is correct |
 | Peer stays offline | Verify `HERMES_DOMAIN_URL` on both nodes; check heartbeat can reach `/api/fleet/heartbeat` |
 | Cannot add peer | Set `HERMES_DOMAIN_URL` on the node doing the add |
-| Secret leaked | Regenerate in Fleet Settings and re-pair all peers |
+| Secret leaked | Regenerate in Fleet Settings and re-pair all peers (each peer must remove this node first) |
+| Handshake returns 409 | The other node already has a peer with this node ID or URL under a different secret (regenerated secret or reinstall). Remove that peer there, then add it again |
 
 ## Security notes
 
+- A handshake cannot replace a registered peer (same node ID or URL) unless it presents the secret that peer is registered with. To accept a new secret, remove the peer first.
 - Peer secrets are stored in the local SQLite database (plaintext in Phase 1).
 - Use HTTPS for internet-facing nodes.
 - Peer API auth is separate from admin login credentials.

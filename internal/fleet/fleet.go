@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -30,6 +31,10 @@ const (
 	httpTimeout       = 10 * time.Second
 	notifyCooldown    = 60 * time.Second
 )
+
+// ErrPeerConflict is returned when a handshake claims the node ID or
+// address of a registered peer without presenting that peer's secret.
+var ErrPeerConflict = errors.New("a peer with this node ID or address is already registered with a different secret; remove it on this node, then pair again")
 
 type Manager struct {
 	db       *database.DB
@@ -292,14 +297,38 @@ func (m *Manager) HandleHandshake(payload models.FleetPeerPayload) (models.Fleet
 		Status:     models.PeerStatusOnline,
 		LastSeenAt: &now,
 	}
-	if err := m.db.UpsertPeer(peer); err != nil {
+	if err := m.registerPeer(peer); err != nil {
 		return models.FleetNodeInfo{}, err
 	}
-	m.mu.Lock()
-	m.missCounts[peer.ID] = 0
-	m.mu.Unlock()
 
 	return m.LocalNodeInfo()
+}
+
+// registerPeer saves a peer that registered itself. Every paired peer
+// knows this node's secret, so the handshake alone does not say who is
+// calling: an existing record is only replaced by a caller that holds
+// the secret it is registered with. UpsertPeer matches on node ID and
+// on address, so both are checked.
+func (m *Manager) registerPeer(peer *models.Peer) error {
+	// Held across check and save so concurrent handshakes cannot both pass.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	peers, err := m.db.ListPeers()
+	if err != nil {
+		return err
+	}
+	for _, p := range peers {
+		if (p.NodeID == peer.NodeID || p.Address == peer.Address) && !auth.SafeSecretEqual(p.PeerSecret, peer.PeerSecret) {
+			log.Printf("fleet: rejected handshake claiming the identity of peer %d", p.ID)
+			return ErrPeerConflict
+		}
+	}
+	if err := m.db.UpsertPeer(peer); err != nil {
+		return err
+	}
+	m.missCounts[peer.ID] = 0
+	return nil
 }
 
 func (m *Manager) HandleHeartbeat(token string, payload models.FleetPeerPayload) error {
