@@ -121,6 +121,9 @@ func (db *DB) migrate() error {
 	if err := db.migrateBackupReceive(); err != nil {
 		return err
 	}
+	if err := db.migrateDiskSamples(); err != nil {
+		return err
+	}
 	if err := db.migrateMonitorState(); err != nil {
 		return err
 	}
