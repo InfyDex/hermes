@@ -64,11 +64,10 @@ and skipped runs do not.
 | Max age in hours | 48 |
 | Max age in hours of each plan | the value above |
 
-Allow for the plan's schedule: a weekly plan needs more than 168 hours. Keep the
-maximum age below the
-[run history retention](backups.md#backup-run-retention)
-(`HERMES_BACKUP_RUN_RETENTION_DAYS`, 90 days by default). Once the last
-successful run has been deleted, the plan looks as if it never succeeded.
+Allow for the plan's schedule: a weekly plan needs more than 168 hours. The
+maximum age may exceed the
+[run history retention](backups.md#backup-run-retention): the newest successful
+run of each plan is never deleted.
 
 ## Disk usage
 
