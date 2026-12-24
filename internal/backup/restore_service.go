@@ -25,6 +25,11 @@ func (s *Service) restoreRoot() string {
 	return os.Getenv(RestoreRootEnv)
 }
 
+// RestoreConfigured reports whether a restore root is set.
+func (s *Service) RestoreConfigured() bool {
+	return s.restoreRoot() != ""
+}
+
 // RestoreSnapshot restores includes (absolute snapshot paths; empty =
 // everything) of a snapshot of destination id into the relative subdir
 // target under the restore root. Bad input gives ErrInvalidBrowse, a

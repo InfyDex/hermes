@@ -97,6 +97,11 @@ func confineTarget(targetDir, restoreRoot string) (string, error) {
 	return target, nil
 }
 
+// globEscaper makes a literal path safe as a restic --include pattern,
+// which would otherwise read *, ?, [ and \ as glob syntax and silently
+// restore nothing for a file such as "a[1].txt".
+var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
+
 // Restore runs `restic restore <id> --target <targetDir> [--include p...]
 // --json`. targetDir must be absolute, not "/", and inside the restore
 // root (restoreRoot, else HERMES_RESTORE_DIR); it is created 0700 when
@@ -133,7 +138,7 @@ func (r Restic) Restore(ctx context.Context, repo Repo, snapshotID string, inclu
 
 	args := []string{"restore", snapshotID, "--target", realTarget, "--json"}
 	for _, inc := range includes {
-		args = append(args, "--include", inc)
+		args = append(args, "--include", globEscaper.Replace(inc))
 	}
 	var stdout bytes.Buffer
 	stderr, err := r.runGroup(ctx, repo, &stdout, args...)

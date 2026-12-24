@@ -7,7 +7,6 @@ import (
 	"log"
 	"mime"
 	"net/http"
-	"path"
 
 	"github.com/gorilla/mux"
 
@@ -67,22 +66,6 @@ func (h *backupRestoreHandlers) restore(w http.ResponseWriter, r *http.Request) 
 	jsonResponse(w, restoreResponse{Files: res.Files, Bytes: res.Bytes}, http.StatusOK)
 }
 
-// lazyWriter defers the download headers until restic produces its
-// first byte, so an early failure can still answer with a JSON error.
-type lazyWriter struct {
-	w       http.ResponseWriter
-	start   func()
-	started bool
-}
-
-func (l *lazyWriter) Write(p []byte) (int, error) {
-	if !l.started {
-		l.started = true
-		l.start()
-	}
-	return l.w.Write(p)
-}
-
 func (h *backupRestoreHandlers) download(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r)
 	if err != nil {
@@ -101,16 +84,8 @@ func (h *backupRestoreHandlers) download(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	isDir := entry.Type == "dir"
-	name := path.Base(path.Clean(p))
-	if name == "/" || name == "." {
-		name = "snapshot"
-	}
-	ctype := "application/octet-stream"
-	if isDir {
-		name += ".tar"
-		ctype = "application/x-tar"
-	}
-	lw := &lazyWriter{w: w, start: func() {
+	name, ctype := backup.DownloadName(p, isDir)
+	lw := &backup.StartWriter{W: w, Start: func() {
 		w.Header().Set("Content-Type", ctype)
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -118,13 +93,13 @@ func (h *backupRestoreHandlers) download(w http.ResponseWriter, r *http.Request)
 	log.Printf("backup api: download destination=%d snapshot=%s path=%q", id, snap, p)
 	if err := h.restorer.DumpSnapshot(r.Context(), id, snap, p, isDir, lw); err != nil {
 		log.Printf("backup api: download destination=%d snapshot=%s path=%q failed: %v", id, snap, p, err)
-		if !lw.started {
+		if !lw.Started {
 			backupRestoreError(w, err)
 		}
 		return
 	}
-	if !lw.started { // empty file: still send the headers
-		lw.start()
+	if !lw.Started { // empty file: still send the headers
+		lw.Start()
 	}
 }
 

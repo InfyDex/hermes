@@ -2,7 +2,7 @@
 
 Hermes stores the configuration of [restic](https://restic.net) backup repositories ("destinations"), tests that they are reachable and initialises them, and schedules backup **plans** that copy files into a destination on a cron schedule — with run history, snapshot retention and log retention. Backups are **optional**: without a backup key the rest of Hermes works exactly as before.
 
-> **Not available yet:** there is no restore or repository-browsing feature — Hermes backs data up but does not bring it back. Note that scheduled jobs do **not** receive Hermes' secrets — see [Secrets and scheduled jobs](#secrets-and-scheduled-jobs).
+> Note that scheduled jobs do **not** receive Hermes' secrets — see [Secrets and scheduled jobs](#secrets-and-scheduled-jobs).
 
 ## Requirements
 
@@ -205,6 +205,8 @@ curl -u admin:YOUR_PASSWORD -X POST http://localhost:4376/api/backups/plans \
 Open **Backups** in the navigation (`/backups`) to list destinations with their last-test badge, create and edit destinations, and run test/init/delete from the list. Without `HERMES_BACKUP_KEY` the page explains how to enable backups and keeps only the Delete button working (add, edit, test and init stay hidden).
 
 **Backup plans** (`/backup-plans`, linked from the destinations page) lists each plan with its destination, schedule, enabled state, last run and next run. From there you can create, edit and delete plans, start a run with **Run now** (ignores the daily window), and open **History**: the last 50 runs, each with its statistics and the last 64 KiB of its log. Without `HERMES_BACKUP_KEY` only history and Delete remain available.
+
+**Snapshots** (from the destinations list) browses a repository. In a snapshot you can download a file, or a directory as `.tar`, and restore the selected entries or the whole snapshot into a subdirectory of the restore root. Restore to path needs `HERMES_RESTORE_DIR` (an absolute directory the Hermes process can write to); existing files in the target are overwritten. Downloads work without it.
 
 ## Execution log retention
 

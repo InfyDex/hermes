@@ -19,27 +19,51 @@
     <p style="color:#8b949e;font-size:14px;margin:0">Set <code>HERMES_BACKUP_KEY</code> (at least 32 bytes) in the Hermes environment and restart the server to browse snapshots.</p>
 </div>
 {{ else if .SnapshotID }}
+{{ with .Restored }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">Restored {{ .Files }} files and directories ({{ formatBytes .Bytes }}) into <code>{{ $.Target }}</code> under the restore root.</p>
+</div>
+{{ end }}
+{{ if and .Entries (not .RestoreConfigured) }}
+<div class="card" style="border-color:#d29922;margin-bottom:16px">
+    <p style="margin:0;color:#8b949e">Restore to path is off: set <code>HERMES_RESTORE_DIR</code> to a directory in the Hermes environment and restart the server. Downloads still work.</p>
+</div>
+{{ end }}
 <div class="card">
     <div class="card-header">
         <h3 style="color:#f0f6fc;font-size:16px;margin:0"><code>{{ .Dir }}</code></h3>
         {{ if .Parent }}<a href="/backups/{{ .Destination.ID }}/snapshots/{{ .SnapshotID }}?dir={{ .Parent }}" class="btn btn-sm">Up</a>{{ end }}
     </div>
     {{ if .Entries }}
+    <form method="POST" action="/backups/{{ .Destination.ID }}/snapshots/{{ .SnapshotID }}/restore">
+    <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
+    <input type="hidden" name="dir" value="{{ .Dir }}">
     <table>
         <thead>
-            <tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr>
+            <tr>{{ if .RestoreConfigured }}<th></th>{{ end }}<th>Name</th><th>Type</th><th>Size</th><th>Modified</th><th></th></tr>
         </thead>
         <tbody>
         {{ range .Entries }}
             <tr>
+                {{ if $.RestoreConfigured }}<td><input type="checkbox" name="include" value="{{ .Path }}" aria-label="Select {{ .Name }}"></td>{{ end }}
                 <td>{{ if eq .Type "dir" }}<a href="/backups/{{ $.Destination.ID }}/snapshots/{{ $.SnapshotID }}?dir={{ .Path }}">{{ .Name }}/</a>{{ else }}{{ .Name }}{{ end }}</td>
                 <td>{{ .Type }}</td>
                 <td>{{ if eq .Type "file" }}{{ formatBytes .Size }}{{ else }}-{{ end }}</td>
                 <td>{{ formatTimeVal .Mtime }}</td>
+                <td>{{ if or (eq .Type "file") (eq .Type "dir") }}<a href="/backups/{{ $.Destination.ID }}/snapshots/{{ $.SnapshotID }}/download?path={{ .Path }}" class="btn btn-sm">Download{{ if eq .Type "dir" }} .tar{{ end }}</a>{{ end }}</td>
             </tr>
         {{ end }}
         </tbody>
     </table>
+    {{ if .RestoreConfigured }}
+    <div class="form-group">
+        <label>Restore into (subdirectory of the restore root; existing files there are overwritten)</label>
+        <input type="text" name="target" value="{{ .Target }}" placeholder="restore-1" required>
+    </div>
+    <button type="submit" name="scope" value="selected" class="btn btn-sm">Restore selected</button>
+    <button type="submit" name="scope" value="all" class="btn btn-sm">Restore whole snapshot</button>
+    {{ end }}
+    </form>
     {{ else if not .Error }}
     <div class="empty-state"><p>This directory is empty.</p></div>
     {{ end }}

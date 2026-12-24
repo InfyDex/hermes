@@ -183,6 +183,20 @@ func TestIntegrationResticService(t *testing.T) {
 		t.Fatalf("include restored a.txt too: %v", err)
 	}
 
+	// include paths with glob characters are taken literally
+	writeFile(t, filepath.Join(src, `g[1]*?.txt`), "glob")
+	if _, err := svc.RunPlan(ctx, plan.ID); err != nil {
+		t.Fatalf("glob run: %v", err)
+	}
+	if _, err := svc.RestoreSnapshot(ctx, dest.ID, "latest", []string{filepath.Join(src, `g[1]*?.txt`)}, "glob"); err != nil {
+		t.Fatalf("restore glob name: %v", err)
+	}
+	assertContent(t, filepath.Join(svc.RestoreRoot, "glob", src, `g[1]*?.txt`), "glob")
+	if snaps, err = svc.ListSnapshots(ctx, dest.ID, backup.SnapshotFilter{}); err != nil || len(snaps) != 1 {
+		t.Fatalf("snapshots = %+v, %v", snaps, err)
+	}
+	s = snaps[0]
+
 	// dump: file and directory
 	var out bytes.Buffer
 	if err := svc.DumpSnapshot(ctx, dest.ID, s.ID, filepath.Join(src, "a.txt"), false, &out); err != nil {

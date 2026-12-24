@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"mime"
 	"net/http"
 	"path"
 	"slices"
@@ -43,8 +45,13 @@ func (w *Web) backupFilesPage(wr http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	w.renderBackupFiles(wr, r, d, data, r.URL.Query().Get("dir"), nil)
+}
+
+// renderBackupFiles lists dir of the snapshot in the request. A non-nil
+// failed (a restore error) is shown above the listing with its status.
+func (w *Web) renderBackupFiles(wr http.ResponseWriter, r *http.Request, d *models.BackupDestination, data map[string]interface{}, dir string, failed error) {
 	snap := mux.Vars(r)["snap"]
-	dir := r.URL.Query().Get("dir")
 	if dir == "" {
 		dir = "/"
 	}
@@ -55,9 +62,8 @@ func (w *Web) backupFilesPage(wr http.ResponseWriter, r *http.Request) {
 		data["Parent"] = path.Dir(clean)
 	}
 	entries, err := w.backup.BrowseSnapshot(context.WithoutCancel(r.Context()), d.ID, snap, dir)
-	if err != nil {
-		w.backupBrowseFailed(wr, r, data, err)
-		return
+	if failed == nil {
+		failed = err
 	}
 	// Directories first, then by name.
 	slices.SortStableFunc(entries, func(a, b backup.Entry) int {
@@ -70,7 +76,82 @@ func (w *Web) backupFilesPage(wr http.ResponseWriter, r *http.Request) {
 		return strings.Compare(a.Name, b.Name)
 	})
 	data["Entries"] = entries
+	data["RestoreConfigured"] = w.backup.RestoreConfigured()
+	if failed != nil {
+		w.backupBrowseFailed(wr, r, data, failed)
+		return
+	}
 	w.renderPage(wr, r, "backup_restore", data)
+}
+
+// backupRestore restores the selected entries (or, with scope=all, the
+// whole snapshot) into a subdirectory of the restore root. The service
+// validates and confines the input.
+func (w *Web) backupRestore(wr http.ResponseWriter, r *http.Request) {
+	if !w.validateBackupCSRF(wr, r) {
+		return
+	}
+	d, data, ok := w.backupBrowsePage(wr, r)
+	if !ok {
+		return
+	}
+	snap := mux.Vars(r)["snap"]
+	dir, target := r.PostFormValue("dir"), r.PostFormValue("target")
+	data["Target"] = target
+	includes := r.PostForm["include"]
+	switch {
+	case r.PostFormValue("scope") == "all":
+		includes = nil
+	case len(includes) == 0:
+		w.renderBackupFiles(wr, r, d, data, dir, fmt.Errorf("%w: select at least one entry", backup.ErrInvalidBrowse))
+		return
+	}
+	res, err := w.backup.RestoreSnapshot(r.Context(), d.ID, snap, includes, target)
+	if err != nil {
+		log.Printf("web: restore destination=%d snapshot=%q target=%q failed: %v", d.ID, snap, target, err)
+	} else {
+		log.Printf("web: restore destination=%d snapshot=%q target=%q files=%d bytes=%d", d.ID, snap, target, res.Files, res.Bytes)
+		data["Restored"] = res
+	}
+	w.renderBackupFiles(wr, r, d, data, dir, err)
+}
+
+// backupDownload streams a file, or a directory as a tar archive.
+func (w *Web) backupDownload(wr http.ResponseWriter, r *http.Request) {
+	d, data, ok := w.backupBrowsePage(wr, r)
+	if !ok {
+		return
+	}
+	snap, p := mux.Vars(r)["snap"], r.URL.Query().Get("path")
+	data["Title"] = "Files in " + d.Name
+	data["SnapshotID"] = snap
+	data["Dir"] = p
+	entry, err := w.backup.StatSnapshotPath(r.Context(), d.ID, snap, p)
+	if err != nil {
+		w.backupBrowseFailed(wr, r, data, err)
+		return
+	}
+	isDir := entry.Type == "dir"
+	name, ctype := backup.DownloadName(p, isDir)
+	out := &backup.StartWriter{W: wr, Start: func() {
+		wr.Header().Set("Content-Type", ctype)
+		wr.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		wr.Header().Set("X-Content-Type-Options", "nosniff")
+	}}
+	log.Printf("web: download destination=%d snapshot=%q path=%q", d.ID, snap, p)
+	if err := w.backup.DumpSnapshot(r.Context(), d.ID, snap, p, isDir, out); err != nil {
+		log.Printf("web: download destination=%d snapshot=%q path=%q failed: %v", d.ID, snap, p, err)
+		if out.Started {
+			// Abort the connection so a truncated file is not saved
+			// as a successful download.
+			panic(http.ErrAbortHandler)
+		}
+		w.backupBrowseFailed(wr, r, data, err)
+		return
+	}
+	if !out.Started { // empty file: still send the headers
+		out.Start()
+	}
 }
 
 // backupBrowsePage loads the destination both browse pages share. It
@@ -102,6 +183,10 @@ func (w *Web) backupBrowsePage(wr http.ResponseWriter, r *http.Request) (*models
 func (w *Web) backupBrowseFailed(wr http.ResponseWriter, r *http.Request, data map[string]interface{}, err error) {
 	var status int
 	switch {
+	case errors.Is(err, backup.ErrPathNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, backup.ErrRestoreNotConfigured):
+		status = http.StatusServiceUnavailable
 	case errors.Is(err, backup.ErrInvalidBrowse):
 		status = http.StatusBadRequest
 	case errors.Is(err, backup.ErrResticFailed):
