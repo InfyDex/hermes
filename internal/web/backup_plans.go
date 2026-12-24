@@ -144,7 +144,7 @@ func (w *Web) backupPlanCreate(wr http.ResponseWriter, r *http.Request) {
 			http.Error(wr, "failed to create backup plan", http.StatusInternalServerError)
 			return
 		}
-		w.renderBackupPlanForm(wr, r, plan, err.Error(), http.StatusBadRequest)
+		w.renderBackupPlanForm(wr, r, plan, err.Error(), backupPlanWebErrorStatus(err))
 		return
 	}
 	w.rescheduleWebBackupPlan(plan)
@@ -195,7 +195,7 @@ func (w *Web) backupPlanUpdate(wr http.ResponseWriter, r *http.Request) {
 			http.Error(wr, "failed to update backup plan", http.StatusInternalServerError)
 			return
 		}
-		w.renderBackupPlanForm(wr, r, plan, err.Error(), http.StatusBadRequest)
+		w.renderBackupPlanForm(wr, r, plan, err.Error(), backupPlanWebErrorStatus(err))
 		return
 	}
 	w.rescheduleWebBackupPlan(plan)
@@ -344,8 +344,10 @@ func (w *Web) backupRunPage(wr http.ResponseWriter, r *http.Request) {
 // renderBackupPlanForm renders the create/edit form. errMsg is shown
 // as an error banner and the form keeps every submitted value (the
 // lesson of #13): plan holds the parsed input, including its pre-steps.
-// status is the response code: 200 for the form pages, 400 when the
-// form is re-rendered after a validation error.
+// status is the response code: 200 for the form pages, 400 or 409
+// when the form is re-rendered after an error. A re-render takes the
+// number fields and pre-step rows as submitted, so that text which did
+// not parse and rows without a type are kept too.
 func (w *Web) renderBackupPlanForm(wr http.ResponseWriter, r *http.Request, plan *models.BackupPlan, errMsg string, status int) {
 	if plan == nil {
 		plan = &models.BackupPlan{}
@@ -355,11 +357,23 @@ func (w *Web) renderBackupPlanForm(wr http.ResponseWriter, r *http.Request, plan
 		wr.Header().Set("Content-Type", "text/html; charset=utf-8")
 		wr.WriteHeader(status)
 	}
-	destinations, _ := w.db.ListBackupDestinations()
+	destinations, err := w.db.ListBackupDestinations()
+	if err != nil {
+		log.Printf("web: list backup destinations: %v", err)
+	}
+	numbers := backupPlanFormNumbers(plan)
+	steps := backupPlanFormSteps(plan.PreSteps)
+	if r.Method == http.MethodPost {
+		for name := range numbers {
+			numbers[name] = r.FormValue(name)
+		}
+		steps = padBackupPlanSteps(backupPlanStepRowsFromForm(r))
+	}
 	w.renderPage(wr, r, "backup_plan_form", map[string]interface{}{
 		"Title":        backupPlanFormTitle(plan),
 		"Plan":         plan,
-		"Steps":        backupPlanFormSteps(plan.PreSteps),
+		"Steps":        steps,
+		"Numbers":      numbers,
 		"Destinations": destinations,
 		"Presets":      backupPresetOptions(),
 		"Error":        errMsg,
@@ -389,10 +403,29 @@ func backupPlanFormSteps(stored []models.BackupPreStep) []backupPlanPreStepForm 
 			Command:    step.Command,
 		})
 	}
+	return padBackupPlanSteps(rows)
+}
+
+// padBackupPlanSteps adds blank rows up to the form's minimum.
+func padBackupPlanSteps(rows []backupPlanPreStepForm) []backupPlanPreStepForm {
 	for len(rows) < 3 || rows[len(rows)-1].Type != "" {
 		rows = append(rows, backupPlanPreStepForm{})
 	}
 	return rows
+}
+
+// backupPlanFormNumbers maps the form's number fields to the plan's
+// values.
+func backupPlanFormNumbers(plan *models.BackupPlan) map[string]string {
+	return map[string]string{
+		"bandwidth_up_kbps":   strconv.FormatInt(plan.BandwidthUpKbps, 10),
+		"bandwidth_down_kbps": strconv.FormatInt(plan.BandwidthDownKbps, 10),
+		"keep_last":           strconv.Itoa(plan.Retention.KeepLast),
+		"keep_daily":          strconv.Itoa(plan.Retention.KeepDaily),
+		"keep_weekly":         strconv.Itoa(plan.Retention.KeepWeekly),
+		"keep_monthly":        strconv.Itoa(plan.Retention.KeepMonthly),
+		"keep_yearly":         strconv.Itoa(plan.Retention.KeepYearly),
+	}
 }
 
 // backupPlanInputFromForm builds a plan from the submitted form. The
@@ -461,10 +494,9 @@ func (w *Web) backupPlanInputFromForm(r *http.Request) (*models.BackupPlan, stri
 	return plan, ""
 }
 
-// backupPlanStepsFromForm reads the pre-step rows of the form into
-// model pre-steps. A row whose type is blank is skipped, so blank rows
-// between filled ones are fine.
-func backupPlanStepsFromForm(r *http.Request) []models.BackupPreStep {
+// backupPlanStepRowsFromForm reads every pre-step row of the form,
+// blank ones included.
+func backupPlanStepRowsFromForm(r *http.Request) []backupPlanPreStepForm {
 	row := func(name string, i int) string {
 		values := r.Form[name]
 		if i < len(values) {
@@ -472,19 +504,34 @@ func backupPlanStepsFromForm(r *http.Request) []models.BackupPreStep {
 		}
 		return ""
 	}
-	var steps []models.BackupPreStep
-	types := r.Form["prestep_type"]
-	for i := range types {
-		stepType := strings.TrimSpace(types[i])
-		if stepType == "" {
-			continue
-		}
-		steps = append(steps, models.BackupPreStep{
-			Type:       stepType,
+	rows := make([]backupPlanPreStepForm, len(r.Form["prestep_type"]))
+	for i := range rows {
+		rows[i] = backupPlanPreStepForm{
+			Type:       row("prestep_type", i),
 			Container:  row("prestep_container", i),
 			User:       row("prestep_user", i),
 			OutputFile: row("prestep_output", i),
 			Command:    row("prestep_command", i),
+		}
+	}
+	return rows
+}
+
+// backupPlanStepsFromForm turns the form's pre-step rows into model
+// pre-steps. A row whose type is blank is skipped, so blank rows
+// between filled ones are fine.
+func backupPlanStepsFromForm(r *http.Request) []models.BackupPreStep {
+	var steps []models.BackupPreStep
+	for _, row := range backupPlanStepRowsFromForm(r) {
+		if row.Type == "" {
+			continue
+		}
+		steps = append(steps, models.BackupPreStep{
+			Type:       row.Type,
+			Container:  row.Container,
+			User:       row.User,
+			OutputFile: row.OutputFile,
+			Command:    row.Command,
 		})
 	}
 	return steps
@@ -524,6 +571,15 @@ func prepareBackupPlanInput(p *models.BackupPlan) error {
 // that no longer exists. Anything else is a server error.
 func backupPlanWebFormError(err error) bool {
 	return errors.Is(err, database.ErrDuplicateName) || errors.Is(err, database.ErrDestinationNotFound)
+}
+
+// backupPlanWebErrorStatus is the status of a form re-rendered after
+// a store error: 409 for a duplicate name, like the API, else 400.
+func backupPlanWebErrorStatus(err error) int {
+	if errors.Is(err, database.ErrDuplicateName) {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
 }
 
 // rescheduleWebBackupPlan re-registers a plan's cron entry after it

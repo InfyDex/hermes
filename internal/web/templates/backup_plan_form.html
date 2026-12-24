@@ -17,7 +17,7 @@
 
 {{ if not .Destinations }}
 <div class="card" style="border-color:#d29922">
-    <p style="color:#d29922;font-size:14px;margin:0">No backup destinations exist yet. <a href="/backups">Create a destination</a> first, or the plan cannot be saved.</p>
+    <p style="color:#d29922;font-size:14px;margin:0">No backup destinations exist yet. <a href="/backups">Create a destination</a> first to save a plan.</p>
 </div>
 {{ end }}
 
@@ -86,36 +86,36 @@
         <div class="form-row">
             <div class="form-group">
                 <label>Upload bandwidth limit (Kbps, 0 = unlimited)</label>
-                <input type="text" name="bandwidth_up_kbps" value="{{ .Plan.BandwidthUpKbps }}">
+                <input type="text" name="bandwidth_up_kbps" value="{{ index .Numbers "bandwidth_up_kbps" }}">
             </div>
             <div class="form-group">
                 <label>Download bandwidth limit (Kbps, 0 = unlimited)</label>
-                <input type="text" name="bandwidth_down_kbps" value="{{ .Plan.BandwidthDownKbps }}">
+                <input type="text" name="bandwidth_down_kbps" value="{{ index .Numbers "bandwidth_down_kbps" }}">
             </div>
         </div>
         <div class="form-row">
             <div class="form-group">
                 <label>Keep last (snapshots)</label>
-                <input type="text" name="keep_last" value="{{ .Plan.Retention.KeepLast }}">
+                <input type="text" name="keep_last" value="{{ index .Numbers "keep_last" }}">
             </div>
             <div class="form-group">
                 <label>Keep daily</label>
-                <input type="text" name="keep_daily" value="{{ .Plan.Retention.KeepDaily }}">
+                <input type="text" name="keep_daily" value="{{ index .Numbers "keep_daily" }}">
             </div>
         </div>
         <div class="form-row">
             <div class="form-group">
                 <label>Keep weekly</label>
-                <input type="text" name="keep_weekly" value="{{ .Plan.Retention.KeepWeekly }}">
+                <input type="text" name="keep_weekly" value="{{ index .Numbers "keep_weekly" }}">
             </div>
             <div class="form-group">
                 <label>Keep monthly</label>
-                <input type="text" name="keep_monthly" value="{{ .Plan.Retention.KeepMonthly }}">
+                <input type="text" name="keep_monthly" value="{{ index .Numbers "keep_monthly" }}">
             </div>
         </div>
         <div class="form-group">
             <label>Keep yearly</label>
-            <input type="text" name="keep_yearly" value="{{ .Plan.Retention.KeepYearly }}" style="max-width:200px">
+            <input type="text" name="keep_yearly" value="{{ index .Numbers "keep_yearly" }}" style="max-width:200px">
         </div>
         <div class="card-header">
             <h3 style="color:#f0f6fc;font-size:15px;margin:0">Pre-steps (database dumps before the backup)</h3>
@@ -153,7 +153,7 @@
             <input type="text" name="prestep_command" value="{{ .Command }}">
         </div>
         {{ end }}
-        <button type="submit" class="btn btn-primary">{{ if gt .Plan.ID 0 }}Save changes{{ else }}Create plan{{ end }}</button>
+        {{ if .Destinations }}<button type="submit" class="btn btn-primary">{{ if gt .Plan.ID 0 }}Save changes{{ else }}Create plan{{ end }}</button>{{ end }}
         <a href="/backup-plans" class="btn" style="margin-left:8px">Cancel</a>
     </form>
 </div>

@@ -160,10 +160,13 @@ func TestBackupPlanWebNewPageNoDestinations(t *testing.T) {
 	}
 	body := rr.Body.String()
 	assertNoBackupWebSecrets(t, body)
-	for _, want := range []string{"New Backup Plan", "No backup destinations", `name="sources"`, "prestep_type", "exclude_presets", "0 30 4 * * * = daily 04:30", "Create plan"} {
+	for _, want := range []string{"New Backup Plan", "No backup destinations", `name="sources"`, "prestep_type", "exclude_presets", "0 30 4 * * * = daily 04:30", `href="/backups"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("new plan form missing %q", want)
 		}
+	}
+	if strings.Contains(body, `class="btn btn-primary"`) {
+		t.Fatal("form without destinations must not offer a submit button")
 	}
 	// Presets render in a stable (sorted) order.
 	logsIdx := strings.Index(body, `value="logs"`)
@@ -254,12 +257,21 @@ func TestBackupPlanWebCreateNoDestination(t *testing.T) {
 	csrf, getReq := backupWebCSRF(t, root, store, "/backup-plans")
 	fields := backupPlanFormFields(0)
 	fields["destination_id"] = ""
-	rr := backupWebPost(t, root, getReq, "/backup-plans", backupWebForm(csrf, fields))
+	fields["bandwidth_up_kbps"] = "4321"
+	fields["keep_last"] = "seven"
+	form := backupWebForm(csrf, fields)
+	// A row without a type is skipped on save but kept on a re-render.
+	form.Set("prestep_type", "")
+	form.Set("prestep_container", "half-typed")
+	rr := backupWebPost(t, root, getReq, "/backup-plans", form)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), "a backup destination is required") {
-		t.Fatal("missing-destination error not rendered")
+	body := rr.Body.String()
+	for _, want := range []string{"a backup destination is required", `value="4321"`, `value="seven"`, `value="half-typed"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("re-render missing %q", want)
+		}
 	}
 }
 
@@ -270,7 +282,7 @@ func TestBackupPlanWebCreateDuplicateName(t *testing.T) {
 
 	csrf, getReq := backupWebCSRF(t, root, store, "/backup-plans")
 	rr := backupWebPost(t, root, getReq, "/backup-plans", backupWebForm(csrf, backupPlanFormFields(destID)))
-	if rr.Code != http.StatusBadRequest {
+	if rr.Code != http.StatusConflict {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
 	}
 	body := rr.Body.String()
