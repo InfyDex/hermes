@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
@@ -104,4 +105,34 @@ func (c BackupRuns) Run(context.Context) ([]Result, error) {
 		}
 	}
 	return results, nil
+}
+
+// receiveOverdue is how long a repository held for a peer may go
+// unchecked, because it is always in use, before that is worth a warning.
+const receiveOverdue = 14 * 24 * time.Hour
+
+// ReceiveRepoResult is the result of the maintenance of the repository
+// held for peer. A repository that was merely in use proves nothing
+// either way, so report is false until it has gone unchecked too long.
+func ReceiveRepoResult(peer string, repo models.ReceiveRepo, m models.ReceiveMaintenance) (r Result, report bool) {
+	r = Result{
+		Key:  fmt.Sprintf("receive-repo:%d:maintenance", repo.ID),
+		Name: fmt.Sprintf("Backups received from %q", peer),
+	}
+	switch m.Status {
+	case models.ReceiveCheckOK:
+		r.Level, r.Message = OK, "The repository check succeeded."
+	case models.ReceiveCheckFailed:
+		r.Level, r.Message = Crit, "The repository check or prune failed. See the server log."
+	default:
+		since := repo.CreatedAt
+		if m.LastOKAt != nil {
+			since = *m.LastOKAt
+		}
+		if m.CheckedAt.Sub(since) < receiveOverdue {
+			return r, false
+		}
+		r.Level, r.Message = Warn, "The repository has been in use at every check for two weeks or more."
+	}
+	return r, true
 }

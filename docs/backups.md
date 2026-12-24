@@ -272,6 +272,7 @@ A node can hold append-only restic repositories for its Fleet peers. It is off u
 | `HERMES_RECEIVE_DATA_DIR` | `backup-receive` in the data directory | Where peers' data is stored (absolute path) |
 | `HERMES_RECEIVE_LISTEN` | `:8000` | Address peers connect to. Publish this port in Docker. |
 | `HERMES_RECEIVE_TLS_CERT`, `HERMES_RECEIVE_TLS_KEY` | unset | Serve HTTPS; set both. Restart Hermes after replacing the certificate. |
+| `HERMES_RECEIVE_CHECK_CRON` | `0 0 3 * * 0` (Sundays 03:00) | When peers' repositories are checked and pruned. Six fields, seconds first. |
 | `HERMES_RECEIVE_URL` | host of `HERMES_DOMAIN_URL` with the listen port | Base URL peers are told to back up to. Set it behind a proxy or port mapping. |
 
 A paired peer gets its repository with `POST /api/fleet/backup/repo`, authenticated like a heartbeat (`Authorization: Bearer <the peer's own secret>`). The body is `{}`, optionally with `node_id` and `repo_password`; the reply has `url`, `username` and `password`, and asking again returns the same ones. It is refused while receiving is off. Sending `repo_password` shares the restic password so this node can prune and check the repository (`""` withdraws it); use HTTPS for the Hermes API when doing so.
@@ -283,6 +284,17 @@ Without TLS, the rest-server password crosses the network in the clear (restic d
 Each peer gets its own `rest-server` (`--append-only --private-repos`) with its own password, behind one Hermes proxy on the listen address. A peer cannot delete or overwrite its backups, or reach another peer's repository. The repository named `main` of user `alpha` is `rest:http://alpha:PASSWORD@host:8000/alpha/main/` and is stored in `<data dir>/alpha/alpha/main`.
 
 The quota is per peer (`rest-server --max-size` limits a whole server instance, hence one each). It counts file and directory sizes, about 1 MB for an empty restic repository, and uploads beyond it are refused. Removing a repository stops its server but keeps the data. Removing a peer removes its repository with it. On Linux the `rest-server` processes are also killed if Hermes itself dies without stopping them.
+
+### Check and prune
+
+On the `HERMES_RECEIVE_CHECK_CRON` schedule the receiver maintains each peer's repository, while receiving is enabled:
+
+- **Password not shared:** every repository file is read and compared with the SHA-256 in its name. This finds damaged or altered files, not missing ones, and nothing is removed.
+- **Password shared:** `restic check`, then `restic forget --prune` if the check passed and the receiver has a retention set for that peer.
+
+restic's locks are respected: a repository in use is skipped until the next run (only stale locks are removed, with `restic unlock`). While a prune runs, the peer's backups to that repository fail. The latest result per peer is stored in the database; a failure raises a critical alert, and a repository that has been in use at every check for two weeks raises a warning.
+
+A peer chooses the timestamps of its snapshots, so a compromised peer can add future-dated ones that make count-based retention drop the genuine ones, despite append-only mode. Set retention for a peer only if you accept that.
 
 ## Execution log retention
 
