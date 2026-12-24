@@ -49,6 +49,9 @@ type ReceiveConfig struct {
 	// (HERMES_RECEIVE_URL). Empty derives it from HERMES_DOMAIN_URL's
 	// host and the listen port.
 	PublicURL string
+	// CheckCron schedules the check and prune of the peers'
+	// repositories (HERMES_RECEIVE_CHECK_CRON, six fields).
+	CheckCron string
 }
 
 type BackupConfig struct {
@@ -134,7 +137,7 @@ func newConfig(dataDir string) *Config {
 			CacheDir:         filepath.Join(dataDir, "backup-cache"),
 			RunRetentionDays: 90,
 		},
-		Receive: ReceiveConfig{DataDir: filepath.Join(dataDir, "backup-receive"), Listen: ":8000"},
+		Receive: ReceiveConfig{DataDir: filepath.Join(dataDir, "backup-receive"), Listen: ":8000", CheckCron: "0 0 12 * * *"},
 	}
 }
 
@@ -232,6 +235,9 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("HERMES_RECEIVE_URL must be an http(s) URL without credentials, query or fragment")
 		}
 		cfg.Receive.PublicURL = v
+	}
+	if v := os.Getenv("HERMES_RECEIVE_CHECK_CRON"); v != "" {
+		cfg.Receive.CheckCron = v
 	}
 	cfg.Receive.TLSCert = os.Getenv("HERMES_RECEIVE_TLS_CERT")
 	cfg.Receive.TLSKey = os.Getenv("HERMES_RECEIVE_TLS_KEY")

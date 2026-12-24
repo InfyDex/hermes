@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -215,6 +216,11 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo
 
 	args := buildBackupArgs(SourcesWithStaging(sources, stagingDir), excludes,
 		plan.BandwidthUpKbps, plan.BandwidthDownKbps)
+	if repo.Type == DestinationTypeFleet {
+		// The receiving node locks the repository while it checks and
+		// prunes: wait instead of failing.
+		args = slices.Insert(args, 1, "--retry-lock", "1h")
+	}
 	logRunLine(logFile, "restic %s", strings.Join(args, " "))
 
 	stdout, stderr, err := s.restic.Backup(ctx, repo, args...)
