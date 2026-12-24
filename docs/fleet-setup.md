@@ -141,4 +141,4 @@ services:
 
 ## Future: folder sync
 
-Fleet Phase 1 does not transfer files or run remote commands. Until remote execution ships, you can use a **shell job** with `rsync -e ssh` on the scheduling node. The fleet panel shows whether the peer host is reachable.
+Fleet does not sync folders or run remote commands. To back up to a peer, see [Receiving backups from peers](backups.md#receiving-backups-from-peers). To mirror a folder, you can use a **shell job** with `rsync -e ssh` on the scheduling node; the fleet panel shows whether the peer host is reachable.

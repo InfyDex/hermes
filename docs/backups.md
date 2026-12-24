@@ -271,6 +271,41 @@ The result is `ok`, `failed` or `skipped` (no snapshot, or no file small enough)
 
 A node can hold append-only restic repositories for its Fleet peers. It is off until receiving is enabled, and needs `HERMES_BACKUP_KEY` and the `rest-server` binary on PATH (bundled in the Docker image). Changes to the settings or repositories are picked up within 10 seconds.
 
+Below, the **receiver** stores the data and the **sender** backs up to it.
+
+### Setup
+
+1. **Both nodes:** set `HERMES_BACKUP_KEY` (each node has its own; they need not match).
+2. **Receiver:** make the receive port reachable from the sender. It is separate from the Web UI port; in Docker publish it and keep the data on a volume:
+
+   ```yaml
+   services:
+     hermes:
+       ports:
+         - "4376:4376"
+         - "8000:8000"   # receive port
+       environment:
+         - HERMES_BACKUP_KEY=<at least 32 random bytes>
+         - HERMES_DOMAIN_URL=https://hermes-b.example.com
+         - HERMES_RECEIVE_URL=https://hermes-b.example.com:8000
+         - HERMES_RECEIVE_TLS_CERT=/certs/fullchain.pem
+         - HERMES_RECEIVE_TLS_KEY=/certs/privkey.pem
+         - HERMES_RECEIVE_DATA_DIR=/mnt/receive
+       volumes:
+         - ./data:/data
+         - ./certs:/certs:ro
+         - /srv/hermes-receive:/mnt/receive
+   ```
+
+3. **Pair the nodes** as in the [Fleet Setup Guide](fleet-setup.md#step-by-step-pairing). Pairing registers both sides, so it does not matter which one adds the other.
+4. **Receiver:** open **Receive**, tick **Accept backups from Fleet peers** and save.
+5. **Sender:** open **Backups** and add a destination of type **fleet peer**: choose the peer, enter a new repository password and decide whether to [share it](#sharing-the-repository-password). Then run **Init**, and create a [backup plan](#backup-plans) for it.
+6. **Receiver:** optionally set a quota and retention for the peer on the **Receive** page.
+
+Use a repository password that protects nothing else, and keep a copy outside Hermes. So that you can [restore after losing the sender](#after-losing-the-sender), also keep a copy of the sender's **Peer secret** (Fleet Settings).
+
+### Settings
+
 The **Receive** page of the Web UI turns receiving on and off, shows the listen address, and lists each peer's usage, quota, last snapshot and last check. A repository appears there once the peer has created it (by adding a fleet destination); its quota (in GiB, blank for no limit) and the retention the receiver applies can then be set.
 
 | Variable | Default | Meaning |
@@ -278,17 +313,45 @@ The **Receive** page of the Web UI turns receiving on and off, shows the listen 
 | `HERMES_RECEIVE_DATA_DIR` | `backup-receive` in the data directory | Where peers' data is stored (absolute path) |
 | `HERMES_RECEIVE_LISTEN` | `:8000` | Address peers connect to. Publish this port in Docker. |
 | `HERMES_RECEIVE_TLS_CERT`, `HERMES_RECEIVE_TLS_KEY` | unset | Serve HTTPS; set both. Restart Hermes after replacing the certificate. |
-| `HERMES_RECEIVE_URL` | host of `HERMES_DOMAIN_URL` with the listen port | Base URL peers are told to back up to. Set it behind a proxy or port mapping. |
+| `HERMES_RECEIVE_URL` | host of `HERMES_DOMAIN_URL` with the listen port | Base URL peers are told to back up to (`https` if the certificate is set, else `http`). Set it behind a proxy or port mapping. |
+
+A sender stores the URL when it creates the destination. After changing it, re-enter the repository password on the destination to fetch the new one.
 
 A paired peer gets its repository with `POST /api/fleet/backup/repo`, authenticated like a heartbeat (`Authorization: Bearer <the peer's own secret>`). The body is `{}`, optionally with `node_id` and `repo_password`; the reply has `url`, `username` and `password`, and asking again returns the same ones. It is refused while receiving is off. Sending `repo_password` shares the restic password so this node can prune and check the repository (`""` withdraws it); use HTTPS for the Hermes API when doing so.
 
 The repository is tied to the secret the peer had when it was created, because any paired peer can register under another's node ID. After a peer regenerates its secret, its existing credentials keep working, but asking again is refused (409) until the receiver removes and re-adds the peer, which starts an empty repository.
 
-Without TLS, the rest-server password crosses the network in the clear (restic data itself stays encrypted): use TLS or a private network.
+### TLS or a trusted network
+
+Two connections carry secrets:
+
+- **The Hermes API** (pairing, and requesting a repository) carries peer secrets, the rest-server password and, if shared, the repository password. Put HTTPS in front of it, for example with a reverse proxy, and use `https://` peer URLs.
+- **The receive port** carries the rest-server password with each request. Set `HERMES_RECEIVE_TLS_CERT` and `HERMES_RECEIVE_TLS_KEY`, or terminate TLS in a proxy.
+
+Without TLS these cross the network in the clear (restic data itself stays encrypted), so only do that on a network you trust, such as a VPN between the nodes.
+
+- A proxy in front of the receive port must pass large uploads and long requests. If `HERMES_RECEIVE_URL` has a path prefix, the proxy must strip it.
+- For a private CA or self-signed certificate, set `SSL_CERT_FILE` on the sender to a PEM bundle that includes it (and any public CAs Hermes needs for other connections). Hermes passes it on to restic.
+
+### Repositories, append-only and quotas
 
 Each peer gets its own `rest-server` (`--append-only --private-repos`) with its own password, behind one Hermes proxy on the listen address. A peer cannot delete or overwrite its backups, or reach another peer's repository. The repository named `main` of user `alpha` is `rest:http://alpha:PASSWORD@host:8000/alpha/main/` and is stored in `<data dir>/alpha/alpha/main`.
 
 The quota is per peer (`rest-server --max-size` limits a whole server instance, hence one each). It counts file and directory sizes, about 1 MB for an empty restic repository, and uploads beyond it are refused. Removing a repository stops its server but keeps the data. Removing a peer removes its repository with it. On Linux the `rest-server` processes are also killed if Hermes itself dies without stopping them.
+
+### Sharing the repository password
+
+Sharing is opt-in for each destination and off by default.
+
+| | Not shared | Shared |
+|---|---|---|
+| Receiver can read your backups | No: it sees only encrypted files, their sizes and times | **Yes**: every snapshot, file name and file content, including database dumps, from every plan using the destination |
+| Daily check | Checksums only | `restic check` |
+| Receiver retention and prune | No | Yes |
+
+The receiver stores the password sealed with its own `HERMES_BACKUP_KEY`, so its administrators can recover it. Turning sharing off makes the receiver forget it, but cannot take back anything already read or copied. If that matters, start a new repository with a new password.
+
+Since the sender cannot prune an append-only repository, without sharing it only grows: watch the quota and the receiver's disk.
 
 ### Check and prune
 
@@ -314,6 +377,37 @@ The sender asks about a fleet destination with `GET /api/backups/destinations/{i
 | `check` | `null` before the first check, else `status`, `checked_at`, `last_ok_at`, `pruned_at` and `integrity_only` (the latest result only verified checksums; `last_ok_at` counts either kind). The message stays on the receiver. |
 
 Times that never happened are `0001-01-01T00:00:00Z`. An unreachable peer, or one with receiving turned off, gives `502`.
+
+### Restoring from a peer
+
+While the sender is working, a fleet destination restores like any other: open **Snapshots** or use the [restore API](#restoring). This also works over quota and needs no shared password, because the sender has it.
+
+#### After losing the sender
+
+You need the repository password. Sharing it with the receiver is not required.
+
+**On the receiver**, restore straight from disk (in Docker, run this inside the container). Each repository is in `<data dir>/<user>/<user>/main`, where `<user>` starts with `peer-`; the right one is the one your password opens. Run it as a user who can read the data directory:
+
+```bash
+export RESTIC_REPOSITORY=<data dir>/<user>/<user>/main
+restic --no-lock snapshots        # asks for the password
+restic --no-lock restore <snapshot id> --target /srv/restore
+```
+
+**From another machine**, if you saved the old sender's peer secret and the receiver still has that peer registered with it, ask for the repository's credentials and use restic directly:
+
+```bash
+curl -X POST https://hermes-b.example.com/api/fleet/backup/repo \
+  -H 'Authorization: Bearer OLD_PEER_SECRET' -H 'Content-Type: application/json' -d '{}'
+# → {"url":"...","username":"...","password":"..."}
+
+export RESTIC_REPOSITORY=rest:<url>/
+export RESTIC_REST_USERNAME=<username> RESTIC_REST_PASSWORD=<password>
+restic --no-lock snapshots
+restic --no-lock restore <snapshot id> --target /srv/restore
+```
+
+A rebuilt sender has a new peer secret. To pair it under the same node ID or URL, the receiver must first remove the old peer. That keeps the data on disk but gives the new sender an **empty** repository, so restore what you need with one of the methods above.
 
 ## Execution log retention
 
