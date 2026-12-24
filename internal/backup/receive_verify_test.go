@@ -60,7 +60,7 @@ func TestReceiveVerifyOKIsDistinctFromFullCheck(t *testing.T) {
 	f.repo.SealedRepoPassword = sealed
 	f.update(t)
 	full, commands := f.run(t)
-	assertCheck(t, full, commands, models.ReceiveCheckOK, "check forget")
+	assertCheck(t, full, commands, models.ReceiveCheckOK, "check snapshots forget")
 	if full.IntegrityOnly {
 		t.Fatalf("check = %+v", full)
 	}
