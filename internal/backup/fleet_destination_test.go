@@ -244,6 +244,9 @@ func TestFleetRunSkipsRetention(t *testing.T) {
 		t.Fatalf("run = %+v, %v", run, err)
 	}
 	argv := readFileOrFatal(t, filepath.Join(dir, "argv"))
+	if !strings.HasPrefix(argv, "backup\n--retry-lock\n1h\n") {
+		t.Fatalf("backup does not wait for locks: %s", argv)
+	}
 	if strings.Contains(argv, "forget") || strings.Contains(argv, "prune") || strings.Contains(argv, "--no-lock") {
 		t.Fatalf("argv = %s", argv)
 	}
