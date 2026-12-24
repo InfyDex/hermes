@@ -97,6 +97,10 @@ A plan is a scheduled backup: which paths (sources) to copy to which destination
 
 **Retention.** After a successful backup Hermes runs `restic forget` with the plan's keep counts. Space is only reclaimed when the destination has its `prune` flag set (`restic forget --prune`); with `prune` off, forget only drops snapshots from the index. A failed forget step does not fail the run — it is recorded as a warning on the run.
 
+Every backup is tagged `hermes-plan-<plan id>-<plan creation time>`, and retention only looks at the plan's own tag (`--tag … --group-by tags`), so plans sharing a repository do not affect each other, and changing staging paths or container host names do not matter.
+
+**Snapshots without a plan tag** (made by earlier versions of Hermes or by hand) are never forgotten, by the sender or by a Fleet receiver: their plan cannot be told for certain. They do not count towards the keep counts and keep using space. The same applies to the snapshots of a deleted plan. To remove them, list them with `restic snapshots` and pass the IDs you no longer need to `restic forget <id> … --prune`.
+
 **Unreadable files.** If some source files cannot be read, restic saves a snapshot without them and exits 3. The run is then `ok` with a warning naming the problem, and retention is applied as usual — so check warnings, or older complete snapshots may be rotated out in favour of incomplete ones. If restic exits 3 without reporting a snapshot, the run is `failed`.
 
 ### Exclude presets
@@ -287,6 +291,8 @@ The quota is per peer (`rest-server --max-size` limits a whole server instance, 
 ### Check and prune
 
 Once a day (`HERMES_RECEIVE_CHECK_CRON`, six fields, default `0 0 12 * * *`) the receiving node runs `restic check` on each peer's repository and, if it is sound and the repository has a retention set, `restic forget --prune`. It needs `restic` on PATH. Nothing runs while receiving is off.
+
+The retention counts apply to each of the sender's plans separately (by snapshot tag, see **Retention** above); snapshots without a plan tag are left alone.
 
 - **Only repositories whose password is shared** can be checked or pruned: restic cannot read them otherwise. Others are recorded as `skipped`, so their integrity is not verified here.
 - The result (`ok`, `failed`, `locked` or `skipped`) is stored per peer. A failed check or prune raises a critical alert; a repository locked at every check for over a week raises a warning.

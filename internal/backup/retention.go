@@ -2,7 +2,10 @@ package backup
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,6 +50,43 @@ func forgetArgs(retention models.BackupRetention, prune bool) []string {
 	return args
 }
 
+// planTagPrefix starts the restic tag every backup of a plan carries.
+const planTagPrefix = "hermes-plan-"
+
+var planTagPattern = regexp.MustCompile("^" + planTagPrefix + `\d+-\d+$`)
+
+// planTag is what retention selects a plan's snapshots by: paths change
+// with every run that has pre-steps (the staging directory) and the
+// host name with every new container. The creation time keeps plans
+// apart that got the same id in different databases.
+func planTag(plan *models.BackupPlan) string {
+	return fmt.Sprintf("%s%d-%d", planTagPrefix, plan.ID, plan.CreatedAt.Unix())
+}
+
+// planTags returns the distinct plan tags of the snapshots, sorted.
+func planTags(snapshots []Snapshot) []string {
+	var tags []string
+	for _, snapshot := range snapshots {
+		for _, tag := range snapshot.Tags {
+			if planTagPattern.MatchString(tag) {
+				tags = append(tags, tag)
+			}
+		}
+	}
+	slices.Sort(tags)
+	return slices.Compact(tags)
+}
+
+// scopeForget limits a forget to the snapshots carrying one of the tags
+// and applies the keep counts per tag, whatever their paths and host.
+// Without a tag restic would select every snapshot: never call it so.
+func scopeForget(args, tags []string) []string {
+	for _, tag := range tags {
+		args = append(args, "--tag", tag)
+	}
+	return append(args, "--group-by", "tags")
+}
+
 // applyRetention applies the plan's retention policy to the repository
 // after a successful backup: `restic forget` with the plan's keep
 // counts, pruning only when the destination is flagged as prunable. A
@@ -65,6 +105,7 @@ func (s *Service) applyRetention(ctx context.Context, plan *models.BackupPlan, d
 		logRunLine(logFile, "retention: the plan keeps no snapshots by age, skipping restic forget")
 		return nil
 	}
+	args = scopeForget(args, []string{planTag(plan)})
 	logRunLine(logFile, "restic %s", strings.Join(args, " "))
 	stdout, stderr, err := s.restic.Forget(ctx, repo, args...)
 	writeResticOutput(logFile, stderr, repo)

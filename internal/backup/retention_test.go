@@ -2,6 +2,7 @@ package backup_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,10 +87,10 @@ func TestRunPlanAppliesRetention(t *testing.T) {
 		t.Fatalf("restic was called %d times, want a backup and a forget:\n%s",
 			len(calls), strings.Join(calls, "\n"))
 	}
-	if !strings.HasPrefix(calls[0], "backup ") {
+	if !strings.HasPrefix(calls[0], "backup --tag "+planTagOf(t, f, plan.ID)+" ") {
 		t.Errorf("first call = %q, want the backup", calls[0])
 	}
-	if want := "forget --keep-last 7 --keep-daily 14 --keep-weekly 8 --prune"; calls[1] != want {
+	if want := "forget --keep-last 7 --keep-daily 14 --keep-weekly 8 --prune" + tagScope(t, f, plan.ID); calls[1] != want {
 		t.Errorf("forget call = %q, want %q", calls[1], want)
 	}
 
@@ -139,7 +140,7 @@ func TestRunPlanAppendOnlyDestinationDoesNotPrune(t *testing.T) {
 		t.Fatalf("restic was called %d times, want a backup and a forget:\n%s",
 			len(calls), strings.Join(calls, "\n"))
 	}
-	if want := "forget --keep-last 7 --keep-daily 14"; calls[1] != want {
+	if want := "forget --keep-last 7 --keep-daily 14" + tagScope(t, f, plan.ID); calls[1] != want {
 		t.Errorf("forget call = %q, want %q: an append-only repository must not be pruned", calls[1], want)
 	}
 }
@@ -163,7 +164,7 @@ func TestRunPlanSkipsForgetWithoutAPolicy(t *testing.T) {
 		t.Fatalf("restic was called %d times, want only the backup:\n%s",
 			len(calls), strings.Join(calls, "\n"))
 	}
-	if !strings.HasPrefix(calls[0], "backup ") {
+	if !strings.HasPrefix(calls[0], "backup --tag "+planTagOf(t, f, plan.ID)+" ") {
 		t.Errorf("the only call = %q, want the backup", calls[0])
 	}
 
@@ -245,7 +246,21 @@ func TestRunPlanFailedBackupDoesNotForget(t *testing.T) {
 		t.Fatalf("restic was called %d times, want only the backup:\n%s",
 			len(calls), strings.Join(calls, "\n"))
 	}
-	if !strings.HasPrefix(calls[0], "backup ") {
+	if !strings.HasPrefix(calls[0], "backup --tag "+planTagOf(t, f, plan.ID)+" ") {
 		t.Errorf("the only call = %q, want the backup", calls[0])
 	}
+}
+
+func planTagOf(t *testing.T, f *runFixture, planID int64) string {
+	t.Helper()
+	plan, err := f.db.GetBackupPlan(planID)
+	if err != nil || plan == nil || plan.CreatedAt.IsZero() {
+		t.Fatalf("GetBackupPlan = %+v, %v", plan, err)
+	}
+	return fmt.Sprintf("hermes-plan-%d-%d", plan.ID, plan.CreatedAt.Unix())
+}
+
+func tagScope(t *testing.T, f *runFixture, planID int64) string {
+	t.Helper()
+	return " --tag " + planTagOf(t, f, planID) + " --group-by tags"
 }

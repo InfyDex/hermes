@@ -46,13 +46,18 @@ func TestIntegrationReceiveCheck(t *testing.T) {
 	}
 	restic("init")
 	source := filepath.Join(f.dir, "source")
+	// Two plans with the same sources, one of which changed its host
+	// name, and two snapshots from before plan tags: one per plan and
+	// both untagged ones stay.
 	for _, content := range []string{"one", "two"} {
 		writeFile(t, source, content)
 		restic("backup", source)
+		restic("backup", "--tag", "hermes-plan-1-100", "--host", "host-"+content, source)
+		restic("backup", "--tag", "hermes-plan-2-200", source)
 	}
 	check, _ = f.run(t)
 	snapshots, err := filepath.Glob(filepath.Join(repoDir, "snapshots", "*"))
-	if err != nil || check.Status != models.ReceiveCheckOK || check.PrunedAt.IsZero() || len(snapshots) != 1 {
+	if err != nil || check.Status != models.ReceiveCheckOK || check.PrunedAt.IsZero() || len(snapshots) != 4 {
 		t.Fatalf("prune: %+v, snapshots %v, %v", check, snapshots, err)
 	}
 

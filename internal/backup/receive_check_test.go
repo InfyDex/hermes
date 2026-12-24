@@ -36,12 +36,14 @@ func newCheckFixture(t *testing.T) *checkFixture {
 		"d=\"" + f.dir + "\"\n" +
 		"echo \"$@\" >> \"$d/argv\"\n" +
 		"env >> \"$d/env\"\n" +
+		"[ \"$1\" = snapshots ] && [ ! -f \"$d/snapshots.exit\" ] && { cat \"$d/snapshots.json\"; exit 0; }\n" +
 		"[ -f \"$d/$1.exit\" ] || exit 0\n" +
 		"code=$(head -n 1 \"$d/$1.exit\")\n" +
 		"[ $(wc -l < \"$d/$1.exit\") -gt 1 ] && sed -i 1d \"$d/$1.exit\"\n" +
 		"[ \"$code\" = 0 ] || cat \"$d/stderr\" >&2\n" +
 		"exit $code\n"
 	writeFile(t, filepath.Join(f.dir, "stderr"), "boom with "+sharedPassword)
+	writeFile(t, filepath.Join(f.dir, "snapshots.json"), `[{"tags":["hermes-plan-2-200"]},{"tags":["hermes-plan-1-100","x"]},{"tags":["hermes-plan-1-100"]},{"tags":["hermes-plan-x"]},{}]`)
 
 	if err := f.db.SetReceiveEnabled(true); err != nil {
 		t.Fatal(err)
@@ -119,12 +121,12 @@ func TestReceiveCheckPrunes(t *testing.T) {
 	var told []models.ReceiveCheck
 	f.checker.OnFinished = func(_ models.ReceiveRepo, c models.ReceiveCheck) { told = append(told, c) }
 	check, commands := f.run(t)
-	assertCheck(t, check, commands, models.ReceiveCheckOK, "check forget")
+	assertCheck(t, check, commands, models.ReceiveCheckOK, "check snapshots forget")
 	if check.LastOKAt.IsZero() || check.PrunedAt.IsZero() || check.PeerID != f.repo.PeerID {
 		t.Fatalf("check = %+v", check)
 	}
 	argv, _ := os.ReadFile(filepath.Join(f.dir, "argv"))
-	if !strings.Contains(string(argv), "forget --keep-daily 7 --prune --retry-lock 10m") {
+	if !strings.Contains(string(argv), "forget --keep-daily 7 --prune --tag hermes-plan-1-100 --tag hermes-plan-2-200 --group-by tags --retry-lock 10m") {
 		t.Fatalf("argv = %s", argv)
 	}
 	env, _ := os.ReadFile(filepath.Join(f.dir, "env"))
@@ -173,7 +175,7 @@ func TestReceiveCheckForgetFailure(t *testing.T) {
 	f := newCheckFixture(t)
 	f.exit(t, "forget", 1)
 	check, commands := f.run(t)
-	assertCheck(t, check, commands, models.ReceiveCheckFailed, "check forget")
+	assertCheck(t, check, commands, models.ReceiveCheckFailed, "check snapshots forget")
 	if !check.PrunedAt.IsZero() || len(f.pruned) != 1 || strings.Contains(check.Message, sharedPassword) {
 		t.Fatalf("check = %+v, restarts = %v", check, f.pruned)
 	}
@@ -184,7 +186,7 @@ func TestReceiveCheckLocks(t *testing.T) {
 	// A stale lock is removed and the check retried.
 	f.exit(t, "check", 11, 0)
 	check, commands := f.run(t)
-	assertCheck(t, check, commands, models.ReceiveCheckOK, "check unlock check forget")
+	assertCheck(t, check, commands, models.ReceiveCheckOK, "check unlock check snapshots forget")
 
 	// A live one stays.
 	f.exit(t, "check", 11)
@@ -198,7 +200,7 @@ func TestReceiveCheckLocks(t *testing.T) {
 	f.exit(t, "check", 0)
 	f.exit(t, "forget", 11)
 	locked, commands = f.run(t)
-	assertCheck(t, locked, commands, models.ReceiveCheckLocked, "check forget unlock forget")
+	assertCheck(t, locked, commands, models.ReceiveCheckLocked, "check snapshots forget unlock forget")
 	if len(f.pruned) != 0 {
 		t.Fatalf("restarted after a locked prune: %v", f.pruned)
 	}
@@ -270,5 +272,23 @@ func TestReceiveCheckOffAndCancelled(t *testing.T) {
 	f.db.Close()
 	if err := f.checker.Run(context.Background()); err == nil {
 		t.Fatal("Run on a closed database succeeded")
+	}
+}
+
+// Without a tag restic would forget across plans.
+func TestReceiveCheckLeavesUntaggedSnapshots(t *testing.T) {
+	f := newCheckFixture(t)
+	writeFile(t, filepath.Join(f.dir, "snapshots.json"), `[{"tags":["mine"]},{}]`)
+	check, commands := f.run(t)
+	assertCheck(t, check, commands, models.ReceiveCheckOK, "check snapshots")
+	if !check.PrunedAt.IsZero() || len(f.pruned) != 0 {
+		t.Fatalf("check = %+v, restarts = %v", check, f.pruned)
+	}
+
+	f.exit(t, "snapshots", 1)
+	check, commands = f.run(t)
+	assertCheck(t, check, commands, models.ReceiveCheckFailed, "check snapshots")
+	if strings.Contains(check.Message, sharedPassword) {
+		t.Fatalf("password leaked: %q", check.Message)
 	}
 }
