@@ -16,7 +16,7 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/testutil"
 )
 
-const snapJSON = `[{"snapshot_id":"1111111111111111111111111111111111111111111111111111111111111111","short_id":"11111111","time":"2026-12-14T04:00:00Z","hostname":"h","paths":["/data"],"tags":["t1"]}]`
+const snapJSON = `[{"id":"1111111111111111111111111111111111111111111111111111111111111111","short_id":"11111111","time":"2026-12-14T04:00:00Z","hostname":"h","paths":["/data"],"tags":["t1"]}]`
 
 const lsOut = `{"struct_type":"snapshot","id":"11111111"}
 {"struct_type":"node","name":"a.txt","type":"file","path":"/data/a.txt","size":5,"mtime":"2026-12-14T04:00:00Z"}

@@ -34,7 +34,7 @@ type SnapshotFilter struct {
 // resticSnapshot is the wire shape of one element of
 // `restic snapshots --json`.
 type resticSnapshot struct {
-	SnapshotID string    `json:"snapshot_id"`
+	SnapshotID string    `json:"id"`
 	ShortID    string    `json:"short_id"`
 	Time       time.Time `json:"time"`
 	Hostname   string    `json:"hostname"`

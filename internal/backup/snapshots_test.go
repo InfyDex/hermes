@@ -38,7 +38,7 @@ func TestResticSnapshotsSuccess(t *testing.T) {
 	dir := t.TempDir()
 	stdout := `[
 		{
-			"snapshot_id": "1111111111111111111111111111111111111111111111111111111111111111",
+			"id": "1111111111111111111111111111111111111111111111111111111111111111",
 			"short_id": "11111111",
 			"time": "2026-12-14T04:00:00.000000000Z",
 			"parent": null,
@@ -207,7 +207,7 @@ func TestResticListFilesSuccess(t *testing.T) {
 	// whose path's parent is not dir must be dropped; a non-node
 	// struct line must be ignored.
 	stdout := strings.Join([]string{
-		`{"snapshot_id":"aaaaaaaaaaaaaaaa","short_id":"aaaaaaaa","paths":["/data"]}`,
+		`{"id":"aaaaaaaaaaaaaaaa","short_id":"aaaaaaaa","paths":["/data"]}`,
 		lsLine("notes.txt", "file", "/data/app/notes.txt", 12, "2026-12-14T04:00:01Z"),
 		lsLine("sub", "dir", "/data/app/sub", 0, "2026-12-14T04:00:01Z"),
 		`{"path":"/data/app/tree","struct_type":"tree"}`,
@@ -246,7 +246,7 @@ func TestResticListFilesSuccess(t *testing.T) {
 func TestResticListFilesLatestAccepted(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeResticJSON(t, dir, "0",
-		`{"snapshot_id":"aaaaaaaaaaaaaaaa"}`+"\n", "")
+		`{"id":"aaaaaaaaaaaaaaaa"}`+"\n", "")
 	r := backup.Restic{Bin: bin}
 
 	got, err := r.ListFiles(context.Background(), testRepo(), "latest", "/data/app")
@@ -266,7 +266,7 @@ func TestResticListFilesRootDir(t *testing.T) {
 	dir := t.TempDir()
 	// Entries of "/" have parent "/"; deeper entries must be dropped.
 	stdout := strings.Join([]string{
-		`{"snapshot_id":"aaaaaaaaaaaaaaaa"}`,
+		`{"id":"aaaaaaaaaaaaaaaa"}`,
 		lsLine("data", "dir", "/data", 0, "2026-12-14T04:00:01Z"),
 		lsLine("etc", "dir", "/etc", 0, "2026-12-14T04:00:01Z"),
 		lsLine("deep", "file", "/data/app/deep", 1, "2026-12-14T04:00:01Z"),
@@ -290,7 +290,7 @@ func TestResticListFilesTrailingSlashDir(t *testing.T) {
 	dir := t.TempDir()
 	// "/data/app/" cleans to "/data/app"; its entries must still match.
 	stdout := strings.Join([]string{
-		`{"snapshot_id":"aaaaaaaaaaaaaaaa"}`,
+		`{"id":"aaaaaaaaaaaaaaaa"}`,
 		lsLine("notes.txt", "file", "/data/app/notes.txt", 12, "2026-12-14T04:00:01Z"),
 		lsLine("elsewhere", "file", "/data/other/x", 3, "2026-12-14T04:00:01Z"),
 	}, "\n") + "\n"
@@ -345,7 +345,7 @@ func TestResticListFilesEmpty(t *testing.T) {
 	dir := t.TempDir()
 	// Only the snapshot object line: no entries of the directory.
 	bin := writeFakeResticJSON(t, dir, "0",
-		`{"snapshot_id":"aaaaaaaaaaaaaaaa"}`+"\n", "")
+		`{"id":"aaaaaaaaaaaaaaaa"}`+"\n", "")
 	r := backup.Restic{Bin: bin}
 
 	got, err := r.ListFiles(context.Background(), testRepo(), "aaaaaaaa", "/data/app")
@@ -382,7 +382,7 @@ func TestResticListFilesFailureScrubsSecrets(t *testing.T) {
 
 func TestResticListFilesBadJSONLine(t *testing.T) {
 	dir := t.TempDir()
-	stdout := `{"snapshot_id":"aaaaaaaaaaaaaaaa"}` + "\n" + "not json\n"
+	stdout := `{"id":"aaaaaaaaaaaaaaaa"}` + "\n" + "not json\n"
 	bin := writeFakeResticJSON(t, dir, "0", stdout, "")
 	r := backup.Restic{Bin: bin}
 
