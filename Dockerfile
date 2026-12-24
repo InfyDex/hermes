@@ -72,6 +72,8 @@ RUN chmod +x /app/scripts/*.sh
 RUN mkdir -p /data/logs
 
 EXPOSE 4376
+# Backups received from Fleet peers; unused unless receiving is enabled.
+EXPOSE 8000
 VOLUME ["/data"]
 
 ENTRYPOINT ["/app/hermes"]

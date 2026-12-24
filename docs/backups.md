@@ -210,6 +210,22 @@ Open **Backups** in the navigation (`/backups`) to list destinations with their 
 
 **Snapshots** (from the destinations list) browses a repository. In a snapshot you can download a file, or a directory as `.tar`, and restore the selected entries or the whole snapshot into a subdirectory of the restore root. Restore to path needs `HERMES_RESTORE_DIR` (an absolute directory the Hermes process can write to); existing files in the target are overwritten. Downloads work without it.
 
+## Receiving backups from peers
+
+A node can hold append-only restic repositories for its Fleet peers. It is off until receiving is enabled, and needs `HERMES_BACKUP_KEY` and the `rest-server` binary on PATH (bundled in the Docker image). Changes to the settings or repositories are picked up within 10 seconds.
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `HERMES_RECEIVE_DATA_DIR` | `backup-receive` in the data directory | Where peers' data is stored (absolute path) |
+| `HERMES_RECEIVE_LISTEN` | `:8000` | Address peers connect to. Publish this port in Docker. |
+| `HERMES_RECEIVE_TLS_CERT`, `HERMES_RECEIVE_TLS_KEY` | unset | Serve HTTPS; set both. Restart Hermes after replacing the certificate. |
+
+Without TLS, the rest-server password crosses the network in the clear (restic data itself stays encrypted): use TLS or a private network.
+
+Each peer gets its own `rest-server` (`--append-only --private-repos`) with its own password, behind one Hermes proxy on the listen address. A peer cannot delete or overwrite its backups, or reach another peer's repository. The repository named `main` of user `alpha` is `rest:http://alpha:PASSWORD@host:8000/alpha/main/` and is stored in `<data dir>/alpha/alpha/main`.
+
+The quota is per peer (`rest-server --max-size` limits a whole server instance, hence one each). It counts file and directory sizes, about 1 MB for an empty restic repository, and uploads beyond it are refused. Removing a repository stops its server but keeps the data.
+
 ## Execution log retention
 
 Related housekeeping setting: `HERMES_LOG_RETENTION_DAYS` (default `0` = keep forever) deletes execution log files older than the configured number of days. The sweep runs at startup and every 24 hours, removes only `job_<id>_<timestamp>.log` files directly in the logs directory, and never deletes the log of an execution that is still running. Execution records themselves are kept; the log view reports a missing log file gracefully.
