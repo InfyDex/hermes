@@ -55,9 +55,9 @@ const planTagPrefix = "hermes-plan-"
 
 var planTagPattern = regexp.MustCompile("^" + planTagPrefix + `\d+-\d+$`)
 
-// planTag is what retention selects a plan's snapshots by: paths change
-// with every run that has pre-steps (the staging directory) and the
-// host name with every new container. The creation time keeps plans
+// planTag is what retention selects a plan's snapshots by, not paths or
+// host name: older snapshots have a staging path per run and the
+// container id as host. The creation time keeps plans
 // apart that got the same id in different databases.
 func planTag(plan *models.BackupPlan) string {
 	return fmt.Sprintf("%s%d-%d", planTagPrefix, plan.ID, plan.CreatedAt.Unix())

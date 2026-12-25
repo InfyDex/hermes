@@ -136,7 +136,7 @@ Hermes uses two authentication methods:
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (the REST API can still list, view and delete; the Web UI hides add/edit/test/init but keeps Delete). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
-| `HERMES_BACKUP_STAGING_DIR` | No | `<data>/backup-staging` | Base directory for the per-run backup staging directories that hold database pre-step dumps. Must be absolute. A run's staging directory is removed after the run; crash leftovers are swept at startup. |
+| `HERMES_BACKUP_STAGING_DIR` | No | `<data>/backup-staging` | Base directory for the per-plan backup staging directories that hold database pre-step dumps. Must be absolute. A plan's staging directory is removed after the run; crash leftovers are swept at startup. |
 | `HERMES_BACKUP_CACHE_DIR` | No | `<data>/backup-cache` | Where restic keeps its on-disk cache, so runs do not depend on `HOME` / `XDG_CACHE_HOME`. Must be absolute. |
 | `HERMES_BACKUP_RUN_RETENTION_DAYS` | No | `90` | Delete backup run records and their `backup-<planID>-<runID>.log` files older than N days (`0` = keep forever; negative/non-numeric fail at startup). Sweeps at startup and every 24h; a run that is still running is never deleted. |
 | `HERMES_RESTORE_DIR` | No | — | Absolute directory that backup restores may write below. Unset = restore to path is rejected; browsing and downloads still work. See [Restoring](docs/backups.md#restoring). |

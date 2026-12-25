@@ -39,7 +39,7 @@ const (
 // BackupPreStep is a database dump that runs before the plan's
 // backup, so live database files are captured in a consistent state.
 // The dump tool writes to stdout; the runner stores it under
-// OutputFile inside the run's staging directory, which is then added
+// OutputFile inside the plan's staging directory, which is then added
 // to the plan's sources automatically.
 type BackupPreStep struct {
 	Type       string `json:"type"`
@@ -149,7 +149,7 @@ var preStepContainerPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // validatePreSteps checks the plan's pre-steps: the type must be
 // known, the output file must be a plain file name (it is joined with
-// the run's staging directory) and unique across the plan's steps
+// the plan's staging directory) and unique across the plan's steps
 // (duplicates would silently overwrite each other's dump), the dump
 // types need a container and no custom command, and the custom type
 // needs a command and may run inside a container or — with an empty

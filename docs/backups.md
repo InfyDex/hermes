@@ -97,7 +97,7 @@ A plan is a scheduled backup: which paths (sources) to copy to which destination
 
 **Retention.** After a successful backup Hermes runs `restic forget` with the plan's keep counts. Space is only reclaimed when the destination has its `prune` flag set (`restic forget --prune`); with `prune` off, forget only drops snapshots from the index. A failed forget step does not fail the run — it is recorded as a warning on the run.
 
-Every backup is tagged `hermes-plan-<plan id>-<plan creation time>`, and retention only looks at the plan's own tag (`--tag … --group-by tags`), so plans sharing a repository do not affect each other, and changing staging paths or container host names do not matter.
+Every backup is tagged `hermes-plan-<plan id>-<plan creation time>`, and retention only looks at the plan's own tag (`--tag … --group-by tags`), so plans sharing a repository do not affect each other. Paths and host names do not matter, so snapshots from versions that used a new staging path per run, or the container id as host name, stay under retention.
 
 **Snapshots without a plan tag** (made by earlier versions of Hermes or by hand) are never forgotten, by the sender or by a Fleet receiver: their plan cannot be told for certain. They do not count towards the keep counts and keep using space. The same applies to the snapshots of a deleted plan. To remove them, list them with `restic snapshots` and pass the IDs you no longer need to `restic forget <id> … --prune`.
 
@@ -120,7 +120,7 @@ Every backup is tagged `hermes-plan-<plan id>-<plan creation time>`, and retenti
 
 ### Pre-steps
 
-Pre-steps dump databases before the backup, so live database files are captured in a consistent state. Each dump is written into the run's staging directory, which is added to the plan's sources automatically.
+Pre-steps dump databases before the backup, so live database files are captured in a consistent state. Each dump is written into the plan's staging directory, which is added to the plan's sources automatically. The directory is the same for every run and snapshots always carry the host name `hermes`, so restic uses the previous snapshot as parent and reports unchanged files as unchanged, also after the container is recreated. The dumps themselves are written anew and show as changed; unchanged content is not stored again. The first run after upgrading has no parent and reports all files as new.
 
 | Type | Runs | Needs |
 |------|------|-------|
@@ -169,7 +169,7 @@ While a run is `running`, `GET /api/backups/runs/{id}` and `GET /api/backups/pla
 
 ### Staging and cache directories
 
-- `HERMES_BACKUP_STAGING_DIR` — base directory for the per-run staging directories that hold pre-step dumps (default: a `backup-staging` subdirectory of the data directory). A run's staging directory is removed whatever the outcome; leftovers from a crash are swept at startup.
+- `HERMES_BACKUP_STAGING_DIR` — base directory for the per-plan staging directories (`plan-<id>`, mode 0700) that hold pre-step dumps (default: a `backup-staging` subdirectory of the data directory). A plan's staging directory is emptied before a run and removed after it whatever the outcome; leftovers from a crash are swept at startup.
 - `HERMES_BACKUP_CACHE_DIR` — where restic keeps its on-disk cache (default: a `backup-cache` subdirectory of the data directory), so a run does not depend on `HOME` or `XDG_CACHE_HOME` being set in the server's environment.
 
 Both must be absolute paths.

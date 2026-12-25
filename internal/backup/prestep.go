@@ -216,11 +216,25 @@ func (DockerPreStepRunner) Run(ctx context.Context, argv []string, outFile strin
 // anything else that may sit in the staging base.
 const stagingDirPrefix = "plan-"
 
-// StagingDirFor returns the per-run staging directory path for a
-// plan: <base>/plan-<id>-<unixnano>. It does not create the directory.
-// The nanosecond timestamp makes the path unique per run.
-func StagingDirFor(base string, planID int64, runAt time.Time) string {
-	return filepath.Join(base, fmt.Sprintf("%s%d-%d", stagingDirPrefix, planID, runAt.UnixNano()))
+// StagingDirFor returns the staging directory path of a plan:
+// <base>/plan-<id>. It does not create the directory. The path is the
+// same for every run, so restic finds the previous snapshot (same host
+// and paths) as parent. Runs of one plan must therefore never overlap;
+// RunPlan guarantees that.
+func StagingDirFor(base string, planID int64) string {
+	return filepath.Join(base, fmt.Sprintf("%s%d", stagingDirPrefix, planID))
+}
+
+// createStagingDir makes stagingDir an empty directory with mode 0700,
+// removing whatever a crashed run left there.
+func createStagingDir(stagingDir string) error {
+	if err := Cleanup(stagingDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(stagingDir), 0o700); err != nil {
+		return err
+	}
+	return os.Mkdir(stagingDir, 0o700)
 }
 
 // Cleanup removes a staging directory and everything in it. An empty
@@ -267,7 +281,7 @@ func checkStagingOutputFile(name string) error {
 	return nil
 }
 
-// PreStepExecutor runs a plan's pre-steps into a per-run staging
+// PreStepExecutor runs a plan's pre-steps into the plan's staging
 // directory. StagingBase is the base directory (config
 // HERMES_BACKUP_STAGING_DIR); Timeout, when positive, bounds each step
 // whose caller's context has no deadline of its own — zero, the
@@ -288,7 +302,9 @@ type PreStepExecutor struct {
 
 // Run executes the pre-steps in order and returns the staging
 // directory holding their output files. With no steps it returns an
-// empty path and creates nothing. On the first failure it removes the
+// empty path and creates nothing. The directory is
+// emptied first and is private (0700). Callers must not run the same
+// plan concurrently. On the first failure it removes the
 // staging directory and returns the error; on success it returns the
 // directory and leaves cleanup to the caller, who must remove it after
 // the backup run finishes.
@@ -303,8 +319,8 @@ func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.B
 	if runner == nil {
 		runner = DockerPreStepRunner{}
 	}
-	stagingDir := StagingDirFor(e.StagingBase, planID, time.Now())
-	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+	stagingDir := StagingDirFor(e.StagingBase, planID)
+	if err := createStagingDir(stagingDir); err != nil {
 		return "", fmt.Errorf("backup: pre-step: create staging directory: %w", err)
 	}
 	for i, step := range steps {

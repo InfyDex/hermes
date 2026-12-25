@@ -58,8 +58,8 @@ func NewServiceWithRuns(db *database.DB, sealer *Sealer, restic Restic, stagingB
 
 // RunPlan executes a backup plan once and records the outcome:
 //
-//  1. the plan's pre-steps run into a fresh staging directory under
-//     stagingBase, and that directory is added to the sources;
+//  1. the plan's pre-steps run into a empty staging directory
+//     of the plan under stagingBase, and that directory is added to the sources;
 //  2. `restic backup` runs with the resolved exclude patterns and the
 //     plan's bandwidth limits, with --json so the summary can be
 //     parsed;
@@ -247,7 +247,7 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runI
 
 	args := buildBackupArgs(SourcesWithStaging(sources, stagingDir), excludes,
 		plan.BandwidthUpKbps, plan.BandwidthDownKbps)
-	args = slices.Insert(args, 1, "--tag", planTag(plan))
+	args = slices.Insert(args, 1, "--host", snapshotHost, "--tag", planTag(plan))
 	if repo.Type == DestinationTypeFleet {
 		// The receiving node locks the repository while it checks and
 		// prunes: wait instead of failing, longer than the receiver may
@@ -278,6 +278,11 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runI
 	}
 	return stats, "", nil
 }
+
+// snapshotHost is the host name of every snapshot. restic only takes
+// the parent snapshot from the same host, and the default, the
+// container id, changes whenever the container is recreated.
+const snapshotHost = "hermes"
 
 // fleetRetryLock is how long a Fleet backup waits for the receiver's
 // lock.
@@ -514,11 +519,11 @@ func logRunLine(logFile *os.File, format string, args ...interface{}) {
 	fmt.Fprintf(logFile, "%s %s\n", time.Now().UTC().Format(time.RFC3339), fmt.Sprintf(format, args...))
 }
 
-// SweepStaleStaging removes the per-run staging directories left behind
+// SweepStaleStaging removes the staging directories left behind
 // by a crash: every plan-* directory directly under base. It is meant
 // to run once at startup, before any backup run can be in progress, so
 // a directory a live run still needs cannot be removed. Directories
-// that do not follow the plan-<id>-<timestamp> naming and anything else
+// that do not follow the plan-<id> naming and anything else
 // in base are left alone, and a missing base is not an error. It
 // returns how many directories were removed.
 func SweepStaleStaging(base string) (int, error) {

@@ -88,7 +88,7 @@ func TestRunPlanAppliesRetention(t *testing.T) {
 		t.Fatalf("restic was called %d times, want a backup and a forget:\n%s",
 			len(calls), strings.Join(calls, "\n"))
 	}
-	if !strings.HasPrefix(calls[0], "backup --tag "+planTagOf(t, f, plan.ID)+" ") {
+	if !strings.HasPrefix(calls[0], "backup --host hermes --tag "+planTagOf(t, f, plan.ID)+" ") {
 		t.Errorf("first call = %q, want the backup", calls[0])
 	}
 	if want := "forget --keep-last 7 --keep-daily 14 --keep-weekly 8 --prune" + tagScope(t, f, plan.ID); calls[1] != want {
@@ -165,7 +165,7 @@ func TestRunPlanSkipsForgetWithoutAPolicy(t *testing.T) {
 		t.Fatalf("restic was called %d times, want only the backup:\n%s",
 			len(calls), strings.Join(calls, "\n"))
 	}
-	if !strings.HasPrefix(calls[0], "backup --tag "+planTagOf(t, f, plan.ID)+" ") {
+	if !strings.HasPrefix(calls[0], "backup --host hermes --tag "+planTagOf(t, f, plan.ID)+" ") {
 		t.Errorf("the only call = %q, want the backup", calls[0])
 	}
 
@@ -247,7 +247,7 @@ func TestRunPlanFailedBackupDoesNotForget(t *testing.T) {
 		t.Fatalf("restic was called %d times, want only the backup:\n%s",
 			len(calls), strings.Join(calls, "\n"))
 	}
-	if !strings.HasPrefix(calls[0], "backup --tag "+planTagOf(t, f, plan.ID)+" ") {
+	if !strings.HasPrefix(calls[0], "backup --host hermes --tag "+planTagOf(t, f, plan.ID)+" ") {
 		t.Errorf("the only call = %q, want the backup", calls[0])
 	}
 }
