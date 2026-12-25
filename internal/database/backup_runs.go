@@ -39,6 +39,8 @@ func (db *DB) migrateBackupRuns() error {
 	// the column already exists, same pattern as the backup_plans
 	// pre_steps ALTER.
 	db.conn.Exec(`ALTER TABLE backup_runs ADD COLUMN warning TEXT NOT NULL DEFAULT ''`) // ignore error if column already exists
+	// progress holds the last JSON progress snapshot of the run.
+	db.conn.Exec(`ALTER TABLE backup_runs ADD COLUMN progress TEXT NOT NULL DEFAULT ''`) // ignore error if column already exists
 	return nil
 }
 
@@ -76,6 +78,23 @@ func (db *DB) UpdateBackupRun(r *models.BackupRun) error {
 func (db *DB) SetBackupRunLogPath(id int64, path string) error {
 	_, err := db.conn.Exec(`UPDATE backup_runs SET log_path=? WHERE id=?`, path, id)
 	return err
+}
+
+// SetBackupRunProgress stores the latest progress snapshot of a run.
+func (db *DB) SetBackupRunProgress(id int64, progress string) error {
+	_, err := db.conn.Exec(`UPDATE backup_runs SET progress=? WHERE id=?`, progress, id)
+	return err
+}
+
+// GetBackupRunProgress returns the stored progress snapshot of a run,
+// empty when there is none or no such run.
+func (db *DB) GetBackupRunProgress(id int64) (string, error) {
+	var progress string
+	err := db.conn.QueryRow(`SELECT progress FROM backup_runs WHERE id=?`, id).Scan(&progress)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return progress, err
 }
 
 // GetBackupRun returns the run with the given ID, or nil when no such

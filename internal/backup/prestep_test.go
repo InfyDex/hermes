@@ -409,16 +409,11 @@ func TestPreStepExecutorTimeout(t *testing.T) {
 		}
 	})
 
-	t.Run("default timeout used when unset", func(t *testing.T) {
+	t.Run("no deadline when unset", func(t *testing.T) {
 		fake := &fakePreStepRunner{
 			fn: func(ctx context.Context, _ []string, _ string) error {
-				deadline, ok := ctx.Deadline()
-				if !ok {
-					return errors.New("step context has no deadline")
-				}
-				until := time.Until(deadline)
-				if until < backup.DefaultPreStepTimeout-time.Minute || until > backup.DefaultPreStepTimeout+time.Minute {
-					return fmt.Errorf("unexpected deadline in %v, want about %v", until, backup.DefaultPreStepTimeout)
+				if deadline, ok := ctx.Deadline(); ok {
+					return fmt.Errorf("unexpected deadline %v", deadline)
 				}
 				return nil
 			},

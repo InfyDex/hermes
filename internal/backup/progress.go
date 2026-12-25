@@ -17,6 +17,10 @@ const (
 	PhaseRetention ProgressPhase = "retention"
 )
 
+// progressSaveInterval is how often, at most, restic status messages
+// are persisted to the run record. Phase changes are saved at once.
+const progressSaveInterval = 30 * time.Second
+
 // speedWindow is how far back bytes_done samples count towards the
 // current speed.
 const speedWindow = 10 * time.Second
@@ -53,6 +57,7 @@ type byteSample struct {
 type trackedRun struct {
 	progress Progress
 	samples  []byteSample
+	savedAt  time.Time
 }
 
 // Tracker holds the progress of the runs in flight, keyed by run id.
@@ -138,6 +143,27 @@ func (t *Tracker) Update(runID int64, status ResticStatus) {
 	p.ETASeconds = status.SecondsRemaining
 	p.CurrentFiles = append([]string{}, status.CurrentFiles...)
 	p.UpdatedAt = now
+}
+
+// due returns the snapshot to persist, if one is due: always when
+// force is set, otherwise once progressSaveInterval has passed since
+// the last one. It counts as saved from here on.
+func (t *Tracker) due(runID int64, force bool) (Progress, bool) {
+	if t == nil {
+		return Progress{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	run := t.runs[runID]
+	if run == nil {
+		return Progress{}, false
+	}
+	now := t.now()
+	if !force && now.Sub(run.savedAt) < progressSaveInterval {
+		return Progress{}, false
+	}
+	run.savedAt = now
+	return run.snapshot(), true
 }
 
 // Get returns a copy of a tracked run's progress.
