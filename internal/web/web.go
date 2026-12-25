@@ -332,6 +332,7 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/fleet", w.fleetUpdateLocal).Methods("POST")
 	r.HandleFunc("/fleet/peers", w.fleetAddPeer).Methods("POST")
 	r.HandleFunc("/fleet/peers/{id}/delete", w.fleetDeletePeer).Methods("POST")
+	r.HandleFunc("/fleet/peers/{id}/secure", w.fleetSecurePeer).Methods("POST")
 	r.HandleFunc("/fleet/status", w.fleetStatusJSON).Methods("GET")
 
 	r.HandleFunc("/monitors", w.monitorsPage).Methods("GET")
