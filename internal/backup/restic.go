@@ -42,10 +42,12 @@ const (
 )
 
 // TestResult is the outcome of a repository test plus a short
-// (secret-scrubbed) message.
+// (secret-scrubbed) one-line message. Detail is the scrubbed output of
+// a failed test, for the server log only.
 type TestResult struct {
 	Outcome TestOutcome
 	Message string
+	Detail  string
 }
 
 // Restic runs the restic binary. Bin defaults to "restic" (resolved
@@ -271,34 +273,40 @@ func (r Restic) Init(ctx context.Context, repo Repo) error {
 // initialised (exit 10), wrong password (exit 12) or unreachable
 // (anything else, including the caller's deadline firing while restic
 // retries an unreachable backend). All failures are reported as
-// outcomes with a scrubbed message; the call itself does not fail.
+// outcomes with a one-line scrubbed Message and the fuller scrubbed
+// Detail; the call itself does not fail.
 func (r Restic) Test(ctx context.Context, repo Repo) TestResult {
+	start := time.Now()
 	stdout, stderr, err := r.run(ctx, repo, readArgs(repo, "cat", "config")...)
 	if err == nil {
 		return TestResult{Outcome: OutcomeOK}
 	}
 
+	combined := scrubSecrets(strings.TrimSpace(string(stderr)+"\n"+string(stdout)), repo)
+	detail := []rune(redactURLCredentials(combined))
+	if len(detail) > testDetailMax {
+		detail = detail[len(detail)-testDetailMax:]
+	}
+	result := TestResult{Outcome: OutcomeUnreachable, Detail: err.Error() + ": " + string(detail)}
+
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		combined := scrubSecrets(strings.TrimSpace(string(stderr)+string(stdout)), repo)
 		switch exitErr.ExitCode() {
 		case resticExitNotInitialised:
-			return TestResult{Outcome: OutcomeNotInitialised, Message: combined}
+			result.Outcome, result.Message = OutcomeNotInitialised, "no repository at this location yet; initialise it"
+			return result
 		case resticExitWrongPassword:
-			return TestResult{Outcome: OutcomeWrongPassword, Message: combined}
+			result.Outcome, result.Message = OutcomeWrongPassword, "wrong password or no key found"
+			return result
 		}
 	}
 
 	// Unreachable: restic retries unreachable backends, so the usual
-	// signal is the caller's deadline firing while restic is still
-	// retrying. Report the context error (or the exit error) plus the
-	// scrubbed stderr tail carrying the cause.
-	message := err.Error()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		message = ctxErr.Error()
+	// signal is the deadline firing while restic is still retrying.
+	var timedOut time.Duration
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		timedOut = time.Since(start).Round(100 * time.Millisecond)
 	}
-	if tail := scrubbedTail(stderr, repo); tail != "" {
-		message += ": " + tail
-	}
-	return TestResult{Outcome: OutcomeUnreachable, Message: message}
+	result.Message = testMessage(repo, combined, scrubSecrets(err.Error(), repo), timedOut)
+	return result
 }
