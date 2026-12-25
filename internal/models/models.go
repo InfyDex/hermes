@@ -98,6 +98,10 @@ type Peer struct {
 	Status     PeerStatus `json:"status"`
 	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// PairKey is the secret shared with this peer alone; PairKeyPending
+	// is one offered to it and not yet confirmed. Neither is serialized.
+	PairKey        string `json:"-"`
+	PairKeyPending string `json:"-"`
 }
 
 type NodeSettings struct {
@@ -124,4 +128,36 @@ type FleetPeersResponse struct {
 	Local  FleetNodeInfo `json:"local"`
 	Peers  []Peer        `json:"peers"`
 	Domain string        `json:"domain_url,omitempty"`
+}
+
+// BackupDestination is a configured backup target. The sealed fields
+// hold SealedPassword/SealedAccessKey/SealedSecretKey ciphertexts
+// produced by internal/backup; they are never marshalled to JSON.
+type BackupDestination struct {
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	Type            string `json:"type"` // "local", "s3" or "fleet"
+	Location        string `json:"location"`
+	SealedPassword  string `json:"-"`
+	SealedAccessKey string `json:"-"`
+	SealedSecretKey string `json:"-"`
+	Region          string `json:"region"`
+	// PeerID is the Fleet peer holding a "fleet" destination; its
+	// rest-server user and password are stored as the access and secret
+	// key. SharePassword says the repository password was shared with
+	// that peer so it can prune and check the repository.
+	PeerID          int64      `json:"peer_id,omitempty"`
+	SharePassword   bool       `json:"share_password,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	LastTestAt      *time.Time `json:"last_test_at,omitempty"`
+	LastTestOK      bool       `json:"last_test_ok"`
+	LastTestMessage string     `json:"last_test_message"`
+	// Prune says the sender may run "restic forget --prune" against
+	// this destination's repository. It defaults to true; a repository
+	// that must not be pruned from the sender — an append-only one,
+	// such as a Fleet peer repository (phase 4) — is stored with it
+	// false, and a run then only marks snapshots as forgotten, leaving
+	// the space they held to whoever is allowed to prune.
+	Prune bool `json:"prune"`
 }

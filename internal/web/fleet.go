@@ -9,7 +9,43 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/hermes-scheduler/hermes/internal/auth"
+	"github.com/hermes-scheduler/hermes/internal/models"
 )
+
+// fleetPeer is one peer's row. It deliberately carries no secret.
+type fleetPeer struct {
+	ID      int64
+	Name    string
+	NodeID  string
+	Address string
+	Status  models.PeerStatus
+	// Secured is true once the pair has its own key.
+	Secured bool
+}
+
+// fleetSecurePeer gives the pair its own key, or replaces the one it has.
+func (w *Web) fleetSecurePeer(wr http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(wr, "bad request", http.StatusBadRequest)
+		return
+	}
+	session, ok := auth.SessionFromContext(r.Context())
+	if !ok || !auth.ValidateCSRF(session, r.FormValue("csrf_token")) {
+		http.Error(wr, "invalid csrf token", http.StatusForbidden)
+		return
+	}
+	id, err := strconv.ParseInt(mux.Vars(r)["id"], 10, 64)
+	if err != nil {
+		http.Error(wr, "invalid id", http.StatusBadRequest)
+		return
+	}
+	if err := w.fleet.SecurePeer(r.Context(), id); err != nil {
+		http.Redirect(wr, r, "/fleet?error="+url.QueryEscape("Securing failed: "+err.Error()), http.StatusSeeOther)
+		return
+	}
+	notice := "Peer secured. On whichever node backs up to the other, edit the Fleet peer destination, re-enter the repository password, then save, or its backups will fail to authenticate."
+	http.Redirect(wr, r, "/fleet?notice="+url.QueryEscape(notice), http.StatusSeeOther)
+}
 
 func (w *Web) fleetPage(wr http.ResponseWriter, r *http.Request) {
 	settings, err := w.fleet.LocalSettings()
@@ -17,7 +53,12 @@ func (w *Web) fleetPage(wr http.ResponseWriter, r *http.Request) {
 		http.Error(wr, "fleet not initialized", http.StatusInternalServerError)
 		return
 	}
-	peers, _ := w.db.ListPeers()
+	stored, _ := w.db.ListPeers()
+	peers := make([]fleetPeer, 0, len(stored))
+	for _, p := range stored {
+		peers = append(peers, fleetPeer{ID: p.ID, Name: p.Name, NodeID: p.NodeID,
+			Address: p.Address, Status: p.Status, Secured: p.PairKey != ""})
+	}
 	w.renderPage(wr, r, "fleet", map[string]interface{}{
 		"Title":       "Fleet Settings",
 		"Node":        settings,

@@ -82,6 +82,10 @@ func (a *API) createJob(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "name, cron_expr, and command are required", http.StatusBadRequest)
 		return
 	}
+	if err := scheduler.ValidateCron(job.CronExpr); err != nil {
+		jsonError(w, "invalid cron_expr: "+err.Error()+" (6 fields, seconds first)", http.StatusBadRequest)
+		return
+	}
 	if job.RunnerType == "" {
 		job.RunnerType = models.RunnerTypeShell
 	}
@@ -125,6 +129,10 @@ func (a *API) updateJob(w http.ResponseWriter, r *http.Request) {
 	}
 	job.ID = id
 	job.CreatedAt = existing.CreatedAt
+	if err := scheduler.ValidateCron(job.CronExpr); err != nil {
+		jsonError(w, "invalid cron_expr: "+err.Error()+" (6 fields, seconds first)", http.StatusBadRequest)
+		return
+	}
 	if job.EnvVars == "" {
 		job.EnvVars = "{}"
 	}

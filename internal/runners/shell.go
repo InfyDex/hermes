@@ -7,20 +7,25 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
 // ShellRunner executes commands via sh -c.
-type ShellRunner struct{}
+type ShellRunner struct {
+	scriptsDir string
+}
 
-func NewShellRunner() *ShellRunner { return &ShellRunner{} }
+func NewShellRunner(scriptsDir string) *ShellRunner {
+	return &ShellRunner{scriptsDir: scriptsDir}
+}
 
 func (r *ShellRunner) Type() models.RunnerType { return models.RunnerTypeShell }
 
 func (r *ShellRunner) Execute(ctx context.Context, job *models.Job, output io.Writer) (int, error) {
-	normalizePredefinedScript(job)
+	normalizePredefinedScript(job, r.scriptsDir)
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", job.Command)
 	if job.WorkingDir != "" {
@@ -40,13 +45,15 @@ func (r *ShellRunner) Execute(ctx context.Context, job *models.Job, output io.Wr
 	return 0, nil
 }
 
-func normalizePredefinedScript(job *models.Job) {
+func normalizePredefinedScript(job *models.Job, scriptsDir string) {
 	if job == nil || job.PredefinedJobID == "" {
 		return
 	}
 
-	path := strings.TrimSpace(job.Command)
-	if !strings.HasPrefix(path, "/data/scripts/job_") || !strings.HasSuffix(path, "_script.sh") {
+	path := filepath.Clean(strings.TrimSpace(job.Command))
+	dir := filepath.Clean(scriptsDir)
+	base := filepath.Base(path)
+	if filepath.Dir(path) != dir || !strings.HasPrefix(base, "job_") || !strings.HasSuffix(base, "_script.sh") {
 		return
 	}
 
@@ -98,17 +105,18 @@ func (r *DockerRunner) Execute(ctx context.Context, job *models.Job, output io.W
 }
 
 func applyEnv(cmd *exec.Cmd, envJSON string) {
-	if envJSON == "" || envJSON == "{}" {
-		return
-	}
-
-	// Start with the parent (system) environment to preserve PATH, HOME, etc.
-	cmd.Env = os.Environ()
-
-	var envMap map[string]string
-	if err := json.Unmarshal([]byte(envJSON), &envMap); err == nil {
-		for k, v := range envMap {
-			cmd.Env = append(cmd.Env, k+"="+v)
+	// Start with the parent (system) environment to preserve PATH, HOME,
+	// etc., append the job's own variables, then drop the hermes secrets
+	// so they can never reach the job — not via inheritance and not via
+	// the job's env_vars.
+	env := os.Environ()
+	if envJSON != "" && envJSON != "{}" {
+		var envMap map[string]string
+		if err := json.Unmarshal([]byte(envJSON), &envMap); err == nil {
+			for k, v := range envMap {
+				env = append(env, k+"="+v)
+			}
 		}
 	}
+	cmd.Env = stripHermesSecrets(env)
 }

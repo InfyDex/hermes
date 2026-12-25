@@ -1,0 +1,144 @@
+{{ define "content" }}
+{{ if .Run }}
+<div class="top-bar">
+    <h2>Backup Run #{{ .Run.ID }}</h2>
+    <div class="actions">
+        {{ if .Plan }}<a href="/backup-plans/{{ .Plan.ID }}/runs" class="btn">All runs</a>{{ end }}
+        <a href="/backup-plans" class="btn">Back to Plans</a>
+    </div>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">
+            {{ if eq .Run.Status "ok" }}<span class="badge badge-success">ok</span>
+            {{ else if eq .Run.Status "failed" }}<span class="badge badge-failed">failed</span>
+            {{ else if eq .Run.Status "running" }}<span class="badge badge-running">running</span>
+            {{ else }}<span class="badge badge-disabled">skipped</span>{{ end }}
+            {{ if .Plan }}{{ .Plan.Name }}{{ else }}plan deleted{{ end }}
+        </h3>
+    </div>
+    <table>
+        <tbody>
+            <tr><td style="color:#8b949e">Started</td><td>{{ formatTimeVal .Run.StartedAt }}</td></tr>
+            <tr><td style="color:#8b949e">Finished</td><td>{{ if .Run.FinishedAt.Valid }}{{ formatTimeVal .Run.FinishedAt.Time }} ({{ duration .Run.StartedAt .Run.FinishedAt.Time }}){{ else }}-{{ end }}</td></tr>
+            <tr><td style="color:#8b949e">Snapshot</td><td>{{ if .Run.SnapshotID }}<code>{{ .Run.SnapshotID }}</code>{{ else }}-{{ end }}</td></tr>
+            <tr><td style="color:#8b949e">Files new / changed</td><td>{{ .Run.FilesNew }} / {{ .Run.FilesChanged }}</td></tr>
+            <tr><td style="color:#8b949e">Bytes added / total</td><td>{{ formatBytes .Run.BytesAdded }} / {{ formatBytes .Run.BytesTotal }}</td></tr>
+            {{ if .Run.Error }}
+            <tr><td style="color:#8b949e">Error</td><td style="color:#f85149">{{ .Run.Error }}</td></tr>
+            {{ end }}
+            {{ if .Run.Warning }}
+            <tr><td style="color:#8b949e">Warning</td><td style="color:#d29922">{{ .Run.Warning }}</td></tr>
+            {{ end }}
+        </tbody>
+    </table>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Log</h3>
+        {{ if .LogTruncated }}<span style="color:#8b949e;font-size:13px">showing the last part of the log</span>{{ end }}
+    </div>
+    {{ if .LogTail }}
+    <pre style="background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:12px;overflow:auto;max-height:480px;font-size:13px;color:#c9d1d9;white-space:pre-wrap">{{ .LogTail }}</pre>
+    {{ else }}
+    <div class="empty-state"><p>No log available for this run.</p></div>
+    {{ end }}
+</div>
+{{ else }}
+<div class="top-bar">
+    <h2>Runs{{ if .Plan }} of {{ .Plan.Name }}{{ end }}</h2>
+    <div class="actions">
+        {{ if .Plan }}
+        {{ if not $.Disabled }}
+        <form method="POST" action="/backup-plans/{{ .Plan.ID }}/run" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+            <button type="submit" class="btn btn-primary">Run now</button>
+        </form>
+        <form method="POST" action="/backup-plans/{{ .Plan.ID }}/restore-test" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+            <button type="submit" class="btn"{{ if $.TestRunning }} disabled{{ end }}>Run restore test now</button>
+        </form>
+        {{ end }}
+        <a href="/backup-plans" class="btn">Back to Plans</a>
+        {{ end }}
+    </div>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ if and .Plan (or .Plan.RestoreTest .RestoreTest .TestRunning) }}
+<div class="card" style="margin-bottom:16px">
+    <p style="margin:0">
+        Restore test ({{ if .Plan.RestoreTest }}monthly{{ else }}off{{ end }}):
+        {{ if .TestRunning }}<span class="badge badge-running">running</span>{{ if .RestoreTest }} Last result:{{ end }}{{ end }}
+        {{ with .RestoreTest }}
+        {{ if eq .Status "ok" }}<span class="badge badge-success">ok</span>
+        {{ else if eq .Status "failed" }}<span class="badge badge-failed">failed</span>
+        {{ else }}<span class="badge badge-disabled">skipped</span>{{ end }}
+        {{ formatTimeVal .TestedAt }}{{ if .SnapshotID }}, snapshot <code>{{ .SnapshotID }}</code>{{ end }}, files verified: {{ .Files }} ({{ formatBytes .Bytes }})
+        {{ if .Error }}<span style="color:#8b949e">{{ .Error }}</span>{{ end }}
+        {{ else }}{{ if not $.TestRunning }}no result yet{{ end }}{{ end }}
+    </p>
+</div>
+{{ if .TestRunning }}<script>setTimeout(function () { location.reload(); }, 3000);</script>{{ end }}
+{{ end }}
+
+<div class="card" id="live"{{ if .Plan }} data-plan="{{ .Plan.ID }}" data-state="{{ .State }}"{{ end }}>
+    {{ if not .Runs }}
+    <div class="empty-state"><p>No runs yet.{{ if not .Disabled }} Use Run now to start one.{{ end }}</p></div>
+    {{ else }}
+    <table>
+        <thead>
+            <tr><th>Started</th><th>Status</th><th>Duration</th><th>Files new / changed</th><th>Bytes added / total</th><th>Snapshot</th><th>Notes</th><th></th></tr>
+        </thead>
+        <tbody>
+        {{ range .Runs }}
+            <tr>
+                <td>{{ formatTimeVal .StartedAt }}</td>
+                <td>
+                    {{ if eq .Status "ok" }}<span class="badge badge-success">ok</span>
+                    {{ else if eq .Status "failed" }}<span class="badge badge-failed">failed</span>
+                    {{ else if eq .Status "running" }}<span class="badge badge-running">running</span>
+                    {{ else }}<span class="badge badge-disabled">skipped</span>{{ end }}
+                    {{ if eq .ID $.RunningID }}<div data-progress></div>{{ end }}
+                </td>
+                <td>{{ if .FinishedAt.Valid }}{{ duration .StartedAt .FinishedAt.Time }}{{ else }}-{{ end }}</td>
+                <td>{{ .FilesNew }} / {{ .FilesChanged }}</td>
+                <td>{{ formatBytes .BytesAdded }} / {{ formatBytes .BytesTotal }}</td>
+                <td>{{ if .SnapshotID }}<code style="font-size:12px">{{ .SnapshotID }}</code>{{ else }}-{{ end }}</td>
+                <td style="font-size:12px">
+                    {{ if .Error }}<div style="color:#f85149">{{ .Error }}</div>{{ end }}
+                    {{ if .Warning }}<div style="color:#d29922">{{ .Warning }}</div>{{ end }}
+                </td>
+                <td><a href="/backup-runs/{{ .ID }}" class="btn btn-sm">Log</a></td>
+            </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    {{ end }}
+</div>
+{{ template "backup_progress_script" }}
+{{ end }}
+{{ end }}

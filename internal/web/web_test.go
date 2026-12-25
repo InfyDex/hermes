@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,12 +14,24 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/hermes-scheduler/hermes/internal/auth"
+	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/models"
 	"github.com/hermes-scheduler/hermes/internal/testutil"
 	"github.com/hermes-scheduler/hermes/internal/web"
 )
 
 func newTestWeb(t *testing.T) (*mux.Router, *auth.SessionStore, *testutil.WebDeps) {
+	t.Helper()
+	router, store, deps, _ := newTestWebWithScriptsDir(t)
+	return router, store, deps
+}
+
+func newTestWebWithScriptsDir(t *testing.T) (*mux.Router, *auth.SessionStore, *testutil.WebDeps, string) {
+	t.Helper()
+	return newTestWebWithScriptsDirAt(t, filepath.Join(t.TempDir(), "scripts"))
+}
+
+func newTestWebWithScriptsDirAt(t *testing.T, scriptsDir string) (*mux.Router, *auth.SessionStore, *testutil.WebDeps, string) {
 	t.Helper()
 	db, exec, sched, notif := testutil.TestStack(t)
 	_ = sched.Start()
@@ -26,7 +40,7 @@ func newTestWeb(t *testing.T) (*mux.Router, *auth.SessionStore, *testutil.WebDep
 	store := testutil.TestSessionStore(t)
 	limiter := auth.NewLoginRateLimiter()
 	fleetMgr := testutil.TestFleetManager(t, db, notif)
-	w := web.New(db, sched, exec, fleetMgr, store, limiter, testutil.TestAuthConfig(), testutil.TestServerConfig(), false)
+	w := web.New(db, sched, exec, fleetMgr, store, limiter, testutil.TestAuthConfig(), testutil.TestServerConfig(), false, scriptsDir, backup.NewService(db, nil, backup.Restic{}))
 
 	root := mux.NewRouter()
 	w.RegisterPublicRoutes(root)
@@ -35,7 +49,7 @@ func newTestWeb(t *testing.T) (*mux.Router, *auth.SessionStore, *testutil.WebDep
 	webRouter.Use(auth.SessionMiddleware(store))
 	w.RegisterRoutes(webRouter)
 
-	return root, store, &testutil.WebDeps{DB: db, Exec: exec, Sched: sched}
+	return root, store, &testutil.WebDeps{DB: db, Exec: exec, Sched: sched}, scriptsDir
 }
 
 func authenticatedRequest(t *testing.T, store *auth.SessionStore, method, target string, body string) *http.Request {
@@ -201,7 +215,7 @@ func TestNewJobPage(t *testing.T) {
 }
 
 func TestCreatePredefinedJob(t *testing.T) {
-	router, store, deps := newTestWeb(t)
+	router, store, deps, scriptsDir := newTestWebWithScriptsDir(t)
 
 	form := url.Values{}
 	form.Set("predefined_job_id", "docker_cleanup")
@@ -224,10 +238,21 @@ func TestCreatePredefinedJob(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].PredefinedJobID != "docker_cleanup" {
 		t.Fatalf("jobs=%+v", jobs)
 	}
+	scriptPath := filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", jobs[0].ID))
+	if jobs[0].Command != scriptPath {
+		t.Fatalf("command = %q, want %q", jobs[0].Command, scriptPath)
+	}
+	data, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("script not saved in scriptsDir: %v", err)
+	}
+	if string(data) != "#!/bin/sh\necho cleanup\n" {
+		t.Fatalf("script content = %q", data)
+	}
 }
 
 func TestDeletePredefinedJob(t *testing.T) {
-	router, store, deps := newTestWeb(t)
+	router, store, deps, scriptsDir := newTestWebWithScriptsDir(t)
 	job := &models.Job{
 		Name: "del-predef", CronExpr: "0 0 0 * * *", RunnerType: models.RunnerTypeShell,
 		PredefinedJobID: "docker_cleanup", Command: "/data/scripts/job_99_script.sh",
@@ -235,11 +260,24 @@ func TestDeletePredefinedJob(t *testing.T) {
 	}
 	_ = deps.DB.CreateJob(job)
 
+	scriptPath := filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", job.ID))
+	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\necho x\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	job.Command = scriptPath
+	_ = deps.DB.UpdateJob(job)
+
 	req := authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/delete", job.ID), "")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, req)
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("delete status=%d", rr.Code)
+	}
+	if _, err := os.Stat(scriptPath); !os.IsNotExist(err) {
+		t.Fatalf("script not removed from scriptsDir (stat err=%v)", err)
 	}
 }
 
@@ -459,7 +497,7 @@ func TestCreateJobWithAllNotifyFlags(t *testing.T) {
 }
 
 func TestUpdatePredefinedJobWithScript(t *testing.T) {
-	router, store, deps := newTestWeb(t)
+	router, store, deps, scriptsDir := newTestWebWithScriptsDir(t)
 	job := &models.Job{
 		Name: "predef-edit", CronExpr: "0 0 0 * * *", RunnerType: models.RunnerTypeShell,
 		PredefinedJobID: "docker_cleanup", Command: "/app/scripts/docker-cleanup.sh",
@@ -481,6 +519,22 @@ func TestUpdatePredefinedJobWithScript(t *testing.T) {
 	router.ServeHTTP(rr, authenticatedRequest(t, store, http.MethodPost, fmt.Sprintf("/jobs/%d/edit", job.ID), form.Encode()))
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	updated, _ := deps.DB.GetJob(job.ID)
+	if updated == nil {
+		t.Fatal("job not found after update")
+	}
+	scriptPath := filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", job.ID))
+	if updated.Command != scriptPath {
+		t.Fatalf("command = %q, want %q", updated.Command, scriptPath)
+	}
+	data, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("script not saved in scriptsDir: %v", err)
+	}
+	if string(data) != "#!/bin/sh\necho updated-script\n" {
+		t.Fatalf("script content = %q", data)
 	}
 }
 

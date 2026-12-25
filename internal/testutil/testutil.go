@@ -40,8 +40,15 @@ func SetTestEnv(t *testing.T) func() {
 
 func TestDB(t *testing.T) *database.DB {
 	t.Helper()
-	dir := t.TempDir()
-	db, err := database.New(filepath.Join(dir, "test.db"))
+	return TestDBAtPath(t, filepath.Join(t.TempDir(), "test.db"))
+}
+
+// TestDBAtPath opens a database at path (typically under t.TempDir())
+// and registers cleanup. Tests that inspect the raw SQLite file open
+// path themselves; the returned DB keeps a single connection.
+func TestDBAtPath(t *testing.T, path string) *database.DB {
+	t.Helper()
+	db, err := database.New(path)
 	if err != nil {
 		t.Fatalf("database.New: %v", err)
 	}
@@ -74,9 +81,9 @@ func TestSessionStore(t *testing.T) *auth.SessionStore {
 	return store
 }
 
-func TestRegistry() *runners.Registry {
+func TestRegistry(t *testing.T) *runners.Registry {
 	reg := runners.NewRegistry()
-	reg.Register(runners.NewShellRunner())
+	reg.Register(runners.NewShellRunner(filepath.Join(t.TempDir(), "scripts")))
 	reg.Register(runners.NewDockerRunner())
 	return reg
 }
@@ -94,7 +101,7 @@ func TestStack(t *testing.T) (*database.DB, *executor.Executor, *scheduler.Sched
 	t.Helper()
 	db := TestDB(t)
 	logsDir := filepath.Join(t.TempDir(), "logs")
-	reg := TestRegistry()
+	reg := TestRegistry(t)
 	notif := notifier.New(db, &config.NotifyConfig{}, "http://localhost", "test")
 	exec := executor.New(db, reg, logsDir, notif)
 	sched := scheduler.New(db, exec)

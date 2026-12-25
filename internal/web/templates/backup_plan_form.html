@@ -1,0 +1,167 @@
+{{ define "content" }}
+<div class="top-bar">
+    <h2>{{ .Title }}</h2>
+    <a href="/backup-plans" class="btn">Back to Plans</a>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ if not .Destinations }}
+<div class="card" style="border-color:#d29922">
+    <p style="color:#d29922;font-size:14px;margin:0">No backup destinations exist yet. <a href="/backups">Create a destination</a> first to save a plan.</p>
+</div>
+{{ end }}
+
+<div class="card">
+    {{ if gt .Plan.ID 0 }}
+    <form method="POST" action="/backup-plans/{{ .Plan.ID }}">
+    {{ else }}
+    <form method="POST" action="/backup-plans">
+    {{ end }}
+        <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" name="name" value="{{ .Plan.Name }}" required>
+            </div>
+            <div class="form-group">
+                <label>Destination</label>
+                <select name="destination_id" required>
+                    <option value="">select a destination</option>
+                    {{ range .Destinations }}
+                    <option value="{{ .ID }}"{{ if eq $.Plan.DestinationID .ID }} selected{{ end }}>{{ .Name }} ({{ .Type }})</option>
+                    {{ end }}
+                </select>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Sources (one absolute path per line)</label>
+            <textarea name="sources" rows="4" required>{{ lines .Plan.Sources }}</textarea>
+        </div>
+        <div class="form-group">
+            <label>Exclude presets</label>
+            {{ range .Presets }}
+            <label style="display:inline-flex;align-items:center;gap:6px;margin-right:16px;font-size:13px" title="{{ .Patterns }}">
+                <input type="checkbox" name="exclude_presets" value="{{ .Name }}"{{ if inList $.Plan.ExcludePresets .Name }} checked{{ end }} style="width:auto">
+                {{ .Name }}
+            </label>
+            {{ end }}
+        </div>
+        <div class="form-group">
+            <label>Extra excludes (one restic pattern per line, optional)</label>
+            <textarea name="excludes" rows="3">{{ lines .Plan.Excludes }}</textarea>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Schedule (6-field cron, seconds first, e.g. 0 30 4 * * * = daily 04:30)</label>
+                <input type="text" name="cron_expr" value="{{ .Plan.CronExpr }}" placeholder="0 30 4 * * *" required>
+            </div>
+            <div class="form-group">
+                <label>Enabled</label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#c9d1d9">
+                    <input type="checkbox" name="enabled"{{ if .Plan.Enabled }} checked{{ end }} style="width:auto">
+                    run on schedule
+                </label>
+            </div>
+            <div class="form-group">
+                <label>Restore test</label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#c9d1d9">
+                    <input type="checkbox" name="restore_test"{{ if .Plan.RestoreTest }} checked{{ end }} style="width:auto">
+                    verify a sample monthly (while enabled)
+                </label>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Window start (HH:MM, both bounds or neither)</label>
+                <input type="text" name="window_start" value="{{ .Plan.WindowStart }}" placeholder="02:00">
+            </div>
+            <div class="form-group">
+                <label>Window end (HH:MM)</label>
+                <input type="text" name="window_end" value="{{ .Plan.WindowEnd }}" placeholder="06:00">
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Upload bandwidth limit (Kbps, 0 = unlimited)</label>
+                <input type="text" name="bandwidth_up_kbps" value="{{ index .Numbers "bandwidth_up_kbps" }}">
+            </div>
+            <div class="form-group">
+                <label>Download bandwidth limit (Kbps, 0 = unlimited)</label>
+                <input type="text" name="bandwidth_down_kbps" value="{{ index .Numbers "bandwidth_down_kbps" }}">
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Keep last (snapshots)</label>
+                <input type="text" name="keep_last" value="{{ index .Numbers "keep_last" }}">
+            </div>
+            <div class="form-group">
+                <label>Keep daily</label>
+                <input type="text" name="keep_daily" value="{{ index .Numbers "keep_daily" }}">
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Keep weekly</label>
+                <input type="text" name="keep_weekly" value="{{ index .Numbers "keep_weekly" }}">
+            </div>
+            <div class="form-group">
+                <label>Keep monthly</label>
+                <input type="text" name="keep_monthly" value="{{ index .Numbers "keep_monthly" }}">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Keep yearly</label>
+            <input type="text" name="keep_yearly" value="{{ index .Numbers "keep_yearly" }}" style="max-width:200px">
+        </div>
+        <div class="card-header">
+            <h3 style="color:#f0f6fc;font-size:15px;margin:0">Pre-steps (database dumps before the backup)</h3>
+        </div>
+        <p style="color:#8b949e;font-size:13px;margin:0 0 12px">Leave a row's type blank to skip it. Dump types run inside the named container; custom runs a command, in the container or on the host when the container is empty.</p>
+        {{ range .Steps }}
+        <div class="form-row" style="margin-bottom:8px">
+            <div class="form-group">
+                <label>Type</label>
+                <select name="prestep_type">
+                    <option value="">(none)</option>
+                    <option value="pg_dumpall"{{ if eq .Type "pg_dumpall" }} selected{{ end }}>pg_dumpall</option>
+                    <option value="mysql"{{ if eq .Type "mysql" }} selected{{ end }}>mysql</option>
+                    <option value="mongodump"{{ if eq .Type "mongodump" }} selected{{ end }}>mongodump</option>
+                    <option value="custom"{{ if eq .Type "custom" }} selected{{ end }}>custom</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Container</label>
+                <input type="text" name="prestep_container" value="{{ .Container }}">
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Container user (optional)</label>
+                <input type="text" name="prestep_user" value="{{ .User }}">
+            </div>
+            <div class="form-group">
+                <label>Output file</label>
+                <input type="text" name="prestep_output" value="{{ .OutputFile }}">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Command (custom type only)</label>
+            <input type="text" name="prestep_command" value="{{ .Command }}">
+        </div>
+        {{ end }}
+        {{ if .Destinations }}<button type="submit" class="btn btn-primary">{{ if gt .Plan.ID 0 }}Save changes{{ else }}Create plan{{ end }}</button>{{ end }}
+        <a href="/backup-plans" class="btn" style="margin-left:8px">Cancel</a>
+    </form>
+</div>
+{{ end }}

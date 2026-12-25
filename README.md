@@ -18,6 +18,8 @@ Say goodbye to messy host-machine `crontab` files, and manage all your automated
 - **Overlap Prevention & Timeouts:** Prevent scripts from piling up by forcing single-threaded runs, or enforce hard time limits on hanging jobs.
 - **Micro Footprint:** A statically compiled Go binary running inside a ~15MB Alpine Docker container. Drops memory usage to virtually 0 at idle.
 - **Fleet (optional):** Connect multiple Hermes nodes to monitor each other's health, with web/Discord/email alerts on peer offline/online events. [Fleet Setup Guide](docs/fleet-setup.md)
+- **Backups (optional):** Store restic repository destinations (local or S3), test connectivity and initialise repositories from the UI or API. [Backup Guide](docs/backups.md)
+- **Monitoring:** Alerts for overdue backups, full or filling disks, degraded software RAID and failing drives. [Monitoring Guide](docs/monitoring.md)
 
 ---
 
@@ -43,6 +45,10 @@ services:
     environment:
       - TZ=Asia/Kolkata
       
+      # Optional: Base dir for jobs.db, logs/ and scripts/ (absolute path, no spaces; default /data)
+      # If you change this, mount the volume at the same path (e.g. -v hermes-data:/srv/hermes with HERMES_DATA_DIR=/srv/hermes)
+      # - HERMES_DATA_DIR=/data
+
       # Required: Session signing secret (generate with: openssl rand -hex 32)
       - HERMES_SESSION_SECRET=change-me-to-a-random-64-char-hex-string
 
@@ -69,6 +75,16 @@ services:
       # - HERMES_SMTP_USER=your-email@gmail.com
       # - HERMES_SMTP_PASS=your-app-password
       # - HERMES_SMTP_FROM=your-email@gmail.com
+
+      # Optional: Enable backups — seals backup destination secrets
+      # (generate with: openssl rand -base64 48). Losing it = re-enter all secrets.
+      # - HERMES_BACKUP_KEY=change-me-to-a-random-64-char-base64-string
+
+      # Optional: Delete execution log files older than N days (0 = keep forever)
+      # - HERMES_LOG_RETENTION_DAYS=30
+
+      # Optional: Delete backup run records and logs older than N days (default 90; 0 = keep forever)
+      # - HERMES_BACKUP_RUN_RETENTION_DAYS=90
 ```
 
 **2. Start the server:**
@@ -101,6 +117,33 @@ Hermes uses two authentication methods:
 | `HERMES_SESSION_REMEMBER_TTL` | No | `720h` | Remember-me session lifetime (30 days) |
 | `HERMES_SECURE_COOKIES` | No | `false` | Set to `true` when serving over HTTPS |
 | `HERMES_TRUST_PROXY` | No | `false` | Trust `X-Forwarded-For` / `X-Real-IP` for login rate limiting (enable behind reverse proxy) |
+
+### Storage environment variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `HERMES_DATA_DIR` | No | `/data` | Base dir for jobs.db, logs/ and scripts/. Must be an absolute path without spaces or special characters. |
+| `HERMES_LOG_RETENTION_DAYS` | No | `0` | Delete execution log files older than N days (`0` = keep forever). Sweeps at startup and every 24h; execution records are kept and only `job_<id>_<timestamp>.log` files directly in the logs dir are removed (logs of running executions are never deleted). |
+
+> **Volume mount:** mount the Docker volume at the same path as `HERMES_DATA_DIR` (e.g. `-v hermes-data:/srv/hermes` together with `HERMES_DATA_DIR=/srv/hermes`).
+>
+> **Moving data:** changing `HERMES_DATA_DIR` does not move existing data. Stop Hermes first, then copy `jobs.db` together with `jobs.db-wal` / `jobs.db-shm` if present (the DB runs in WAL mode), plus `logs/` and `scripts/`. Old executions store absolute log paths, so their logs won't show in the UI after a move.
+>
+> **Predefined job scripts:** back up `scripts/` first. In each predefined job, replace the editor contents with your script from `<new dir>/scripts/job_<id>_script.sh`, then save. The editor shows the DEFAULT script when the old path is gone, and saving that overwrites your copy; until re-saved, these jobs fail.
+
+### Backup environment variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `HERMES_BACKUP_KEY` | No | — | Seals backup destination secrets (min 32 bytes). Generate: `openssl rand -base64 48`. Unset = backups disabled (the REST API can still list, view and delete; the Web UI hides add/edit/test/init but keeps Delete). Losing it = re-enter all destination secrets. Never derive it from `HERMES_SESSION_SECRET`. |
+| `HERMES_BACKUP_STAGING_DIR` | No | `<data>/backup-staging` | Base directory for the per-plan backup staging directories that hold database pre-step dumps. Must be absolute. A plan's staging directory is removed after the run; crash leftovers are swept at startup. |
+| `HERMES_BACKUP_CACHE_DIR` | No | `<data>/backup-cache` | Where restic keeps its on-disk cache, so runs do not depend on `HOME` / `XDG_CACHE_HOME`. Must be absolute. |
+| `HERMES_BACKUP_RUN_RETENTION_DAYS` | No | `90` | Delete backup run records and their `backup-<planID>-<runID>.log` files older than N days (`0` = keep forever; negative/non-numeric fail at startup). Sweeps at startup and every 24h; a run that is still running is never deleted. |
+| `HERMES_RESTORE_DIR` | No | — | Absolute directory that backup restores may write below. Unset = restore to path is rejected; browsing and downloads still work. See [Restoring](docs/backups.md#restoring). |
+
+See [Backup Guide](docs/backups.md) for destination and backup plan setup (local and S3), the REST API and the Web UI.
+
+> **Behavior change — job secrets:** Hermes no longer passes its own secrets (`HERMES_SESSION_SECRET`, `HERMES_BACKUP_KEY`, `HERMES_PASSWORD`, `HERMES_SMTP_PASS`, `HERMES_DISCORD_WEBHOOK_URL`) to executed jobs — even if a job's `env_vars` sets them. Jobs run as the server user and could in principle read the server's environment via `/proc/<server pid>/environ`, so only trusted people should create jobs. Details: [Secrets and scheduled jobs](docs/backups.md#secrets-and-scheduled-jobs).
 
 ### Fleet environment variables
 
@@ -157,6 +200,7 @@ Hermes boasts a fully capable REST API to trigger jobs externally (from things l
 | POST | `/api/fleet/peers` | Add and handshake with a remote peer |
 | GET | `/api/jobs` | Dump list of all configured jobs |
 | GET | `/api/executions/{id}/logs` | Fetch the raw log stream |
+| GET/POST/PUT/DELETE | `/api/backups/destinations[/{id}]` | Manage restic backup destinations (+ `/test`, `/init`) — see [Backup Guide](docs/backups.md) |
 
 *All API endpoints require HTTP Basic Auth using your configured username and password. The web UI uses a separate session cookie obtained via the login page.*
 
@@ -172,6 +216,7 @@ cmd/server/          Main entry point
 internal/
   api/               REST API handlers
   auth/              Session + Basic Auth middleware
+  backup/            Restic destination management + secret sealing
   config/            Configuration loading
   database/          SQLite persistence layer
   executor/          Job execution engine

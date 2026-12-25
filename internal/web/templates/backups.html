@@ -1,0 +1,240 @@
+{{ define "content" }}
+<div class="top-bar">
+    <h2>Backup Destinations</h2>
+    <div class="actions">
+        <a href="/backup-plans" class="btn">Backup plans</a>
+        <a href="/" class="btn">Back to Dashboard</a>
+    </div>
+</div>
+
+{{ if .Notice }}
+<div class="card" style="border-color:#238636;margin-bottom:16px">
+    <p style="margin:0;color:#3fb950">{{ .Notice }}</p>
+</div>
+{{ end }}
+{{ if .Error }}
+<div class="card" style="border-color:#da3633;margin-bottom:16px">
+    <p style="margin:0;color:#f85149">{{ .Error }}</p>
+</div>
+{{ end }}
+
+{{ if .Disabled }}
+<div class="card" style="border-color:#d29922">
+    <h3 style="color:#f0f6fc;font-size:16px;margin:0 0 8px">Backups are disabled</h3>
+    <p style="color:#8b949e;font-size:14px;margin:0">Set <code>HERMES_BACKUP_KEY</code> (at least 32 bytes) in the Hermes environment and restart the server to manage backup destinations. Destinations below can still be listed and deleted; creating, editing, testing and initializing requires the key.</p>
+</div>
+{{ end }}
+
+<div class="card">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Destinations</h3>
+        {{ if and (not .Disabled) (not .Edit) }}<a href="#new-destination" class="btn btn-primary btn-sm">Add destination</a>{{ end }}
+    </div>
+    {{ if not .Destinations }}
+    <div class="empty-state">
+        <p>{{ if .Disabled }}No backup destinations configured.{{ else }}No backup destinations yet. Add one below.{{ end }}</p>
+    </div>
+    {{ else }}
+    <table>
+        <thead>
+            <tr><th>Name</th><th>Type</th><th>Location</th><th>Last test</th><th></th></tr>
+        </thead>
+        <tbody>
+        {{ range .Destinations }}
+            <tr>
+                <td>{{ .Name }}</td>
+                <td>{{ .Type }}{{ if .Region }} <span style="color:#8b949e">({{ .Region }})</span>{{ end }}</td>
+                <td><code>{{ .Location }}</code></td>
+                <td>
+                    {{ if .LastTestAt }}
+                        {{ if .LastTestOK }}<span class="badge badge-success">ok</span>{{ else }}<span class="badge badge-failed">failed</span>{{ end }}
+                        <span style="color:#8b949e;font-size:12px">{{ formatTime .LastTestAt }}</span>
+                        {{ if .LastTestMessage }}<div style="color:#8b949e;font-size:12px">{{ .LastTestMessage }}</div>{{ end }}
+                    {{ else }}
+                        <span style="color:#8b949e;font-size:13px">never tested</span>
+                    {{ end }}
+                </td>
+                <td>
+                    <div class="actions">
+                        {{ if not $.Disabled }}
+                        <a href="/backups/{{ .ID }}/snapshots" class="btn btn-sm">Snapshots</a>
+                        <a href="/backups/{{ .ID }}/edit" class="btn btn-sm">Edit</a>
+                        <form method="POST" action="/backups/{{ .ID }}/test" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm">Test</button>
+                        </form>
+                        <form method="POST" action="/backups/{{ .ID }}/init" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm">Init</button>
+                        </form>
+                        {{ end }}
+                        <form method="POST" action="/backups/{{ .ID }}/delete" style="margin:0">
+                            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                            <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                        </form>
+                    </div>
+                </td>
+            </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    {{ end }}
+</div>
+
+{{ if and (not .Disabled) .Edit }}
+<div class="card" id="new-destination">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Edit {{ .Edit.Name }}</h3>
+    </div>
+    <p style="color:#8b949e;font-size:13px;margin:0 0 12px">Secrets are stored sealed and never shown again. Leave a secret field blank to keep the stored value.</p>
+    <form method="POST" action="/backups/{{ .Edit.ID }}">
+        <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" name="name" value="{{ .Edit.Name }}" required>
+            </div>
+            <div class="form-group">
+                <label>Type</label>
+                <select name="type">
+                    <option value="local"{{ if eq .Edit.Type "local" }} selected{{ end }}>local</option>
+                    <option value="s3"{{ if eq .Edit.Type "s3" }} selected{{ end }}>s3</option>
+                    <option value="fleet"{{ if eq .Edit.Type "fleet" }} selected{{ end }}>fleet peer</option>
+                </select>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Location (absolute path for local, s3: URL for s3, set by the peer for fleet)</label>
+            <input type="text" name="location" value="{{ .Edit.Location }}">
+        </div>
+        <div class="form-group">
+            <label>Region (s3 only, optional)</label>
+            <input type="text" name="region" value="{{ .Edit.Region }}">
+        </div>
+        <div class="form-group">
+            <label>Peer (fleet only)</label>
+            <select name="peer_id">
+                <option value="">none</option>
+                {{ range .Peers }}<option value="{{ .ID }}"{{ if eq .ID $.Edit.PeerID }} selected{{ end }}>{{ .Name }}</option>{{ end }}
+            </select>
+        </div>
+        <div class="form-group">
+            <label><input type="checkbox" name="share_password" value="1"{{ if .Edit.SharePassword }} checked{{ end }}> Share the repository password with the peer (fleet only)</label>
+            <p style="color:#8b949e;font-size:13px;margin:4px 0 0">Lets the peer prune and check the repository. It can then read your backups.</p>
+        </div>
+        <div class="form-group">
+            {{ $fleet := eq .Edit.Type "fleet" }}
+            <input type="hidden" name="prune_field" value="1" data-prune{{ if $fleet }} disabled{{ end }}>
+            <label><input type="checkbox" name="prune" value="1" data-prune{{ if $fleet }} disabled data-checked="1"{{ else if .Edit.Prune }} checked{{ end }}> Prune old data after retention</label>
+            <p style="color:#8b949e;font-size:13px;margin:4px 0 0">Lets retention delete old data (<code>restic forget --prune</code>). Off: snapshots are only marked as forgotten. Not possible on fleet destinations, which the peer prunes.</p>
+        </div>
+        <div class="form-group">
+            <label>Repository password</label>
+            <input type="password" name="password" placeholder="leave blank to keep the current password" autocomplete="new-password">
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Access key (s3 only)</label>
+                <input type="password" name="access_key" placeholder="leave blank to keep" autocomplete="new-password">
+            </div>
+            <div class="form-group">
+                <label>Secret key (s3 only)</label>
+                <input type="password" name="secret_key" placeholder="leave blank to keep" autocomplete="new-password">
+            </div>
+        </div>
+        <p style="color:#d29922;font-size:13px;margin:0 0 12px">Keep a copy of the repository password outside Hermes: it is stored sealed and can never be shown again. Losing it means losing access to the backup repository.</p>
+        <button type="submit" class="btn btn-primary">Save changes</button>
+        <a href="/backups" class="btn" style="margin-left:8px">Cancel</a>
+    </form>
+</div>
+{{ end }}
+
+{{ if and (not .Disabled) (not .Edit) }}
+<div class="card" id="new-destination">
+    <div class="card-header">
+        <h3 style="color:#f0f6fc;font-size:16px;margin:0">Add destination</h3>
+    </div>
+    <form method="POST" action="/backups">
+        <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" name="name" required>
+            </div>
+            <div class="form-group">
+                <label>Type</label>
+                <select name="type">
+                    <option value="local" selected>local</option>
+                    <option value="s3">s3</option>
+                    <option value="fleet">fleet peer</option>
+                </select>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Location (absolute path for local, s3: URL for s3, set by the peer for fleet)</label>
+            <input type="text" name="location">
+        </div>
+        <div class="form-group">
+            <label>Region (s3 only, optional)</label>
+            <input type="text" name="region">
+        </div>
+        <div class="form-group">
+            <label>Peer (fleet only)</label>
+            <select name="peer_id">
+                <option value="">none</option>
+                {{ range .Peers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}
+            </select>
+        </div>
+        <div class="form-group">
+            <label><input type="checkbox" name="share_password" value="1"> Share the repository password with the peer (fleet only)</label>
+            <p style="color:#8b949e;font-size:13px;margin:4px 0 0">Lets the peer prune and check the repository. It can then read your backups.</p>
+        </div>
+        <div class="form-group">
+            <input type="hidden" name="prune_field" value="1" data-prune>
+            <label><input type="checkbox" name="prune" value="1" data-prune checked> Prune old data after retention</label>
+            <p style="color:#8b949e;font-size:13px;margin:4px 0 0">Lets retention delete old data (<code>restic forget --prune</code>). Off: snapshots are only marked as forgotten. Not possible on fleet destinations, which the peer prunes.</p>
+        </div>
+        <div class="form-group">
+            <label>Repository password</label>
+            <input type="password" name="password" required autocomplete="new-password">
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Access key (s3 only)</label>
+                <input type="password" name="access_key" autocomplete="new-password">
+            </div>
+            <div class="form-group">
+                <label>Secret key (s3 only)</label>
+                <input type="password" name="secret_key" autocomplete="new-password">
+            </div>
+        </div>
+        <p style="color:#d29922;font-size:13px;margin:0 0 12px">Keep a copy of the repository password outside Hermes: it is stored sealed and can never be shown again. Losing it means losing access to the backup repository.</p>
+        <button type="submit" class="btn btn-primary">Create destination</button>
+    </form>
+</div>
+{{ end }}
+
+{{ if not .Disabled }}
+<script>
+// A fleet repository cannot be pruned from here: disable the box.
+(function () {
+    var select = document.querySelector('#new-destination select[name="type"]');
+    if (!select) { return; }
+    var box = document.querySelector('#new-destination input[type="checkbox"][data-prune]');
+    var field = document.querySelector('#new-destination input[type="hidden"][data-prune]');
+    function sync() {
+        var fleet = select.value === 'fleet';
+        if (fleet && !box.disabled) {
+            box.dataset.checked = box.checked ? '1' : '';
+            box.checked = false;
+        } else if (!fleet && box.disabled) {
+            box.checked = box.dataset.checked === '1';
+        }
+        box.disabled = field.disabled = fleet;
+    }
+    select.addEventListener('change', sync);
+    sync();
+})();
+</script>
+{{ end }}
+{{ end }}

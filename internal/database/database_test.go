@@ -121,6 +121,60 @@ func TestExecutionCRUD(t *testing.T) {
 	}
 }
 
+func TestListRunningExecutions(t *testing.T) {
+	db := testutil.TestDB(t)
+	job := sampleJob("running-job")
+	if err := db.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+
+	running := &models.Execution{
+		JobID:     job.ID,
+		StartTime: time.Now().UTC(),
+		Status:    models.ExecStatusRunning,
+		LogPath:   "/tmp/running.log",
+		Trigger:   "manual",
+	}
+	if err := db.CreateExecution(running); err != nil {
+		t.Fatalf("CreateExecution: %v", err)
+	}
+
+	done := &models.Execution{
+		JobID:     job.ID,
+		StartTime: time.Now().UTC().Add(-time.Hour),
+		Status:    models.ExecStatusSuccess,
+		LogPath:   "/tmp/done.log",
+		Trigger:   "schedule",
+	}
+	if err := db.CreateExecution(done); err != nil {
+		t.Fatalf("CreateExecution: %v", err)
+	}
+
+	execs, err := db.ListRunningExecutions()
+	if err != nil {
+		t.Fatalf("ListRunningExecutions: %v", err)
+	}
+	if len(execs) != 1 {
+		t.Fatalf("len = %d, want 1", len(execs))
+	}
+	if execs[0].ID != running.ID || execs[0].Status != models.ExecStatusRunning {
+		t.Fatalf("execs[0] = %+v, want running execution %d", execs[0], running.ID)
+	}
+
+	// Deleting the job leaves the execution row behind; the lookup must
+	// not fail on it (no join, no NULL job name scan).
+	if err := db.DeleteJob(job.ID); err != nil {
+		t.Fatalf("DeleteJob: %v", err)
+	}
+	execs, err = db.ListRunningExecutions()
+	if err != nil {
+		t.Fatalf("ListRunningExecutions after DeleteJob: %v", err)
+	}
+	if len(execs) != 1 || execs[0].ID != running.ID {
+		t.Fatalf("execs = %+v, want running execution %d", execs, running.ID)
+	}
+}
+
 func TestNotifications(t *testing.T) {
 	db := testutil.TestDB(t)
 	job := sampleJob("notify-job")

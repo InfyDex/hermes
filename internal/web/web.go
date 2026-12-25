@@ -16,11 +16,13 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/hermes-scheduler/hermes/internal/auth"
+	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/config"
 	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/executor"
 	"github.com/hermes-scheduler/hermes/internal/fleet"
 	"github.com/hermes-scheduler/hermes/internal/models"
+	"github.com/hermes-scheduler/hermes/internal/monitor"
 	"github.com/hermes-scheduler/hermes/internal/scheduler"
 )
 
@@ -31,34 +33,47 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 type Web struct {
-	db         *database.DB
-	scheduler  *scheduler.Scheduler
-	executor   *executor.Executor
-	fleet      *fleet.Manager
-	templates  map[string]*template.Template
-	loginTmpl  *template.Template
-	session    *auth.SessionStore
-	limiter    *auth.LoginRateLimiter
-	authCfg    *config.AuthConfig
-	serverCfg  config.ServerConfig
-	trustProxy bool
+	db        *database.DB
+	scheduler *scheduler.Scheduler
+	executor  *executor.Executor
+	fleet     *fleet.Manager
+	backup    *backup.Service
+	monitors  *monitor.Service
+	receive   *ReceiveInfo
+	// receiveUsage is set together with receive.
+	receiveUsage *usageCache
+	templates    map[string]*template.Template
+	loginTmpl    *template.Template
+	session      *auth.SessionStore
+	limiter      *auth.LoginRateLimiter
+	authCfg      *config.AuthConfig
+	serverCfg    config.ServerConfig
+	trustProxy   bool
+	scriptsDir   string
 }
 
-func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, fleetMgr *fleet.Manager, session *auth.SessionStore, limiter *auth.LoginRateLimiter, authCfg *config.AuthConfig, serverCfg config.ServerConfig, trustProxy bool) *Web {
+func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, fleetMgr *fleet.Manager, session *auth.SessionStore, limiter *auth.LoginRateLimiter, authCfg *config.AuthConfig, serverCfg config.ServerConfig, trustProxy bool, scriptsDir string, backupSvc *backup.Service) *Web {
 	w := &Web{
 		db:         db,
 		scheduler:  sched,
 		executor:   exec,
 		fleet:      fleetMgr,
+		backup:     backupSvc,
 		templates:  make(map[string]*template.Template),
 		session:    session,
 		limiter:    limiter,
 		authCfg:    authCfg,
 		serverCfg:  serverCfg,
 		trustProxy: trustProxy,
+		scriptsDir: scriptsDir,
 	}
 	w.loadTemplates()
 	return w
+}
+
+// formatBytes formats a size with binary units.
+func formatBytes(b int64) string {
+	return backup.FormatBytes(b)
 }
 
 func (w *Web) loadTemplates() {
@@ -132,11 +147,23 @@ func (w *Web) loadTemplates() {
 				return "disabled"
 			}
 		},
+		"lines": func(ss []string) string {
+			return strings.Join(ss, "\n")
+		},
+		"inList": func(list []string, s string) bool {
+			for _, item := range list {
+				if item == s {
+					return true
+				}
+			}
+			return false
+		},
+		"formatBytes": formatBytes,
 	}
 
-	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet"}
+	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore", "monitors", "receive"}
 	for _, page := range pages {
-		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
+		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/backup_progress.html", "templates/"+page+".html")
 		if err != nil {
 			log.Fatalf("Failed to parse template %s: %v", page, err)
 		}
@@ -301,7 +328,41 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/fleet", w.fleetUpdateLocal).Methods("POST")
 	r.HandleFunc("/fleet/peers", w.fleetAddPeer).Methods("POST")
 	r.HandleFunc("/fleet/peers/{id}/delete", w.fleetDeletePeer).Methods("POST")
+	r.HandleFunc("/fleet/peers/{id}/secure", w.fleetSecurePeer).Methods("POST")
 	r.HandleFunc("/fleet/status", w.fleetStatusJSON).Methods("GET")
+
+	r.HandleFunc("/monitors", w.monitorsPage).Methods("GET")
+	r.HandleFunc("/monitors/{check}", w.monitorSave).Methods("POST")
+	r.HandleFunc("/monitors/{check}/run", w.monitorRun).Methods("POST")
+
+	r.HandleFunc("/receive", w.receivePage).Methods("GET")
+	r.HandleFunc("/receive/progress", w.receiveProgress).Methods("GET")
+	r.HandleFunc("/receive/settings", w.receiveSettings).Methods("POST")
+	r.HandleFunc("/receive/repos/{id}", w.receiveLimits).Methods("POST")
+
+	r.HandleFunc("/backups", w.backupsPage).Methods("GET")
+	r.HandleFunc("/backups", w.backupCreate).Methods("POST")
+	r.HandleFunc("/backups/{id}/edit", w.backupEditPage).Methods("GET")
+	r.HandleFunc("/backups/{id}", w.backupUpdate).Methods("POST")
+	r.HandleFunc("/backups/{id}/delete", w.backupDelete).Methods("POST")
+	r.HandleFunc("/backups/{id}/test", w.backupTest).Methods("POST")
+	r.HandleFunc("/backups/{id}/init", w.backupInit).Methods("POST")
+	r.HandleFunc("/backups/{id}/snapshots", w.backupSnapshotsPage).Methods("GET")
+	r.HandleFunc("/backups/{id}/snapshots/{snap}", w.backupFilesPage).Methods("GET")
+	r.HandleFunc("/backups/{id}/snapshots/{snap}/restore", w.backupRestore).Methods("POST")
+	r.HandleFunc("/backups/{id}/snapshots/{snap}/download", w.backupDownload).Methods("GET")
+
+	r.HandleFunc("/backup-plans", w.backupPlansPage).Methods("GET")
+	r.HandleFunc("/backup-plans/progress", w.backupProgress).Methods("GET")
+	r.HandleFunc("/backup-plans", w.backupPlanCreate).Methods("POST")
+	r.HandleFunc("/backup-plans/new", w.backupPlanNewPage).Methods("GET")
+	r.HandleFunc("/backup-plans/{id}/edit", w.backupPlanEditPage).Methods("GET")
+	r.HandleFunc("/backup-plans/{id}", w.backupPlanUpdate).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/delete", w.backupPlanDelete).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/run", w.backupPlanRun).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/restore-test", w.backupPlanRestoreTest).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/runs", w.backupPlanRunsPage).Methods("GET")
+	r.HandleFunc("/backup-runs/{id}", w.backupRunPage).Methods("GET")
 }
 
 func (w *Web) dashboard(wr http.ResponseWriter, r *http.Request) {
@@ -348,8 +409,20 @@ func getPredefinedJobsData() map[string]PredefinedJobData {
 	return res
 }
 
+func (w *Web) renderScriptSaveError(wr http.ResponseWriter, r *http.Request, title string, job *models.Job, scriptContent string, err error) {
+	wr.WriteHeader(http.StatusInternalServerError)
+	w.renderPage(wr, r, "job_form", map[string]interface{}{
+		"Title":              title,
+		"Job":                job,
+		"Error":              "Failed to save script: " + err.Error(),
+		"CurrentScript":      scriptContent,
+		"PredefinedJobs":     models.PredefinedJobsRegistry,
+		"PredefinedJobsData": getPredefinedJobsData(),
+	})
+}
+
 func (w *Web) saveJobScript(jobID int64, content string) (string, error) {
-	scriptsDir := filepath.Join(string(filepath.Separator), "data", "scripts")
+	scriptsDir := w.scriptsDir
 	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
 		return "", err
 	}
@@ -357,12 +430,36 @@ func (w *Web) saveJobScript(jobID int64, content string) (string, error) {
 	normalizedContent := strings.ReplaceAll(content, "\r\n", "\n")
 	normalizedContent = strings.ReplaceAll(normalizedContent, "\r", "\n")
 
-	path := filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", jobID))
-	err := os.WriteFile(path, []byte(normalizedContent), 0700)
-	if err == nil {
-		_ = os.Chmod(path, 0700)
+	target := filepath.Join(scriptsDir, fmt.Sprintf("job_%d_script.sh", jobID))
+
+	tmp, err := os.CreateTemp(scriptsDir, ".tmp-script-*")
+	if err != nil {
+		return "", err
 	}
-	return path, err
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(normalizedContent); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Chmod(tmpName, 0700); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	return target, nil
 }
 
 func (w *Web) newJob(wr http.ResponseWriter, r *http.Request) {
@@ -377,6 +474,30 @@ func (w *Web) newJob(wr http.ResponseWriter, r *http.Request) {
 func (w *Web) createJob(wr http.ResponseWriter, r *http.Request) {
 	job := w.parseJobForm(r)
 	job.ApplyPredefinedOverrides("")
+	if err := scheduler.ValidateCron(job.CronExpr); err != nil {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "New Job",
+			"Job":                job,
+			"Error":              fmt.Sprintf("Invalid cron expression: %s. Use 6 fields, seconds first, e.g. 0 0 2 * * * (daily 02:00)", err),
+			"CurrentScript":      r.FormValue("script_content"),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
+	if job.PredefinedJobID != "" && strings.TrimSpace(r.FormValue("script_content")) == "" {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "New Job",
+			"Job":                job,
+			"Error":              "Script content is required for predefined jobs. Paste your script or click 'Load default script'.",
+			"CurrentScript":      r.FormValue("script_content"),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
 	if err := w.db.CreateJob(job); err != nil {
 		http.Error(wr, err.Error(), http.StatusInternalServerError)
 		return
@@ -384,11 +505,19 @@ func (w *Web) createJob(wr http.ResponseWriter, r *http.Request) {
 
 	if job.PredefinedJobID != "" {
 		scriptContent := r.FormValue("script_content")
-		if scriptContent != "" {
-			if path, err := w.saveJobScript(job.ID, scriptContent); err == nil {
-				job.ApplyPredefinedOverrides(path)
-				w.db.UpdateJob(job)
-			}
+		path, err := w.saveJobScript(job.ID, scriptContent)
+		if err != nil {
+			_ = w.db.DeleteJob(job.ID)
+			job.ID = 0
+			w.renderScriptSaveError(wr, r, "New Job", job, scriptContent, err)
+			return
+		}
+		job.ApplyPredefinedOverrides(path)
+		if err := w.db.UpdateJob(job); err != nil {
+			_ = w.db.DeleteJob(job.ID)
+			job.ID = 0
+			w.renderScriptSaveError(wr, r, "New Job", job, scriptContent, err)
+			return
 		}
 	}
 
@@ -429,10 +558,13 @@ func (w *Web) editJob(wr http.ResponseWriter, r *http.Request) {
 	}
 
 	var currentScript string
+	var scriptMissing string
 	if job.PredefinedJobID != "" {
 		b, err := os.ReadFile(job.Command)
 		if err == nil {
 			currentScript = string(b)
+		} else {
+			scriptMissing = job.Command
 		}
 	}
 
@@ -442,6 +574,7 @@ func (w *Web) editJob(wr http.ResponseWriter, r *http.Request) {
 		"PredefinedJobs":     models.PredefinedJobsRegistry,
 		"PredefinedJobsData": getPredefinedJobsData(),
 		"CurrentScript":      currentScript,
+		"ScriptMissing":      scriptMissing,
 	})
 }
 
@@ -460,17 +593,40 @@ func (w *Web) updateJob(wr http.ResponseWriter, r *http.Request) {
 	job.ID = id
 	job.CreatedAt = existing.CreatedAt
 
+	if err := scheduler.ValidateCron(job.CronExpr); err != nil {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "Edit " + job.Name,
+			"Job":                job,
+			"Error":              fmt.Sprintf("Invalid cron expression: %s. Use 6 fields, seconds first, e.g. 0 0 2 * * * (daily 02:00)", err),
+			"CurrentScript":      r.FormValue("script_content"),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
+
+	if job.PredefinedJobID != "" && strings.TrimSpace(r.FormValue("script_content")) == "" {
+		wr.WriteHeader(http.StatusBadRequest)
+		w.renderPage(wr, r, "job_form", map[string]interface{}{
+			"Title":              "Edit " + job.Name,
+			"Job":                job,
+			"Error":              "Script content is required for predefined jobs. Paste your script or click 'Load default script'.",
+			"CurrentScript":      r.FormValue("script_content"),
+			"PredefinedJobs":     models.PredefinedJobsRegistry,
+			"PredefinedJobsData": getPredefinedJobsData(),
+		})
+		return
+	}
+
 	if job.PredefinedJobID != "" {
 		scriptContent := r.FormValue("script_content")
-		if scriptContent != "" {
-			if path, err := w.saveJobScript(job.ID, scriptContent); err == nil {
-				job.ApplyPredefinedOverrides(path)
-			} else {
-				job.ApplyPredefinedOverrides("")
-			}
-		} else {
-			job.ApplyPredefinedOverrides("")
+		path, err := w.saveJobScript(job.ID, scriptContent)
+		if err != nil {
+			w.renderScriptSaveError(wr, r, "Edit "+job.Name, job, scriptContent, err)
+			return
 		}
+		job.ApplyPredefinedOverrides(path)
 	}
 
 	if err := w.db.UpdateJob(job); err != nil {
@@ -552,7 +708,7 @@ func (w *Web) deleteJob(wr http.ResponseWriter, r *http.Request) {
 
 		// Delete only generated predefined-job scripts to avoid removing template/builtin scripts.
 		candidates := []string{
-			filepath.Clean(filepath.Join("/data", "scripts", scriptName)),
+			filepath.Clean(filepath.Join(w.scriptsDir, scriptName)),
 			filepath.Clean(filepath.Join("/app", "data", "scripts", scriptName)), // legacy path from prior relative-save behavior
 		}
 

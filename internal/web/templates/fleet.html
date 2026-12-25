@@ -59,9 +59,11 @@
         <p>No peers connected. Add peers from the <a href="/">dashboard</a>.</p>
     </div>
     {{ else }}
+    <p style="color:#d29922;font-size:13px">Before securing a peer, check its URL on <strong>both</strong> nodes: the new key is sent to the stored URL.</p>
+    <p style="color:#8b949e;font-size:13px"><strong>Legacy</strong> pairs use the node secrets and cannot send backups to each other. After <strong>Secure</strong> or <strong>Re-secure</strong>, on whichever node backs up to the other, edit the Fleet peer destination, re-enter the repository password, then save, or its backups will fail to authenticate.</p>
     <table>
         <thead>
-            <tr><th>Name</th><th>Node ID</th><th>Status</th><th>Address</th><th></th></tr>
+            <tr><th>Name</th><th>Node ID</th><th>Status</th><th>Pairing</th><th>Address</th><th></th></tr>
         </thead>
         <tbody>
         {{ range .Peers }}
@@ -69,8 +71,13 @@
                 <td>{{ .Name }}</td>
                 <td><code>{{ .NodeID }}</code></td>
                 <td><span class="badge badge-{{ peerStatusClass (printf "%s" .Status) }}">{{ .Status }}</span></td>
+                <td>{{ if .Secured }}<span style="color:#3fb950">secured</span>{{ else }}<span style="color:#d29922">legacy</span>{{ end }}</td>
                 <td>{{ if .Address }}<a href="{{ .Address }}" target="_blank" rel="noopener">{{ .Address }}</a>{{ else }}—{{ end }}</td>
-                <td>
+                <td style="display:flex;gap:8px">
+                    <form method="POST" action="/fleet/peers/{{ .ID }}/secure" style="margin:0">
+                        <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+                        <button type="submit" class="btn btn-sm">{{ if .Secured }}Re-secure{{ else }}Secure{{ end }}</button>
+                    </form>
                     <form method="POST" action="/fleet/peers/{{ .ID }}/delete" style="margin:0">
                         <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
                         <button type="submit" class="btn btn-sm btn-danger">Remove</button>

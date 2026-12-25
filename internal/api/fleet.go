@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/hermes-scheduler/hermes/internal/auth"
+	"github.com/hermes-scheduler/hermes/internal/fleet"
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
@@ -50,7 +52,11 @@ func (a *API) fleetHandshake(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := a.fleet.HandleHandshake(payload)
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusBadRequest)
+		status := http.StatusBadRequest
+		if errors.Is(err, fleet.ErrPeerConflict) {
+			status = http.StatusConflict
+		}
+		jsonError(w, err.Error(), status)
 		return
 	}
 	jsonResponse(w, info, http.StatusOK)

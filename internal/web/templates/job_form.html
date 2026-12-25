@@ -16,6 +16,7 @@
     .inline-selects span{color:#8b949e;font-size:14px}
     .advanced-toggle{font-size:12px;color:#8b949e;cursor:pointer;margin-top:8px;display:inline-block}
     .advanced-toggle:hover{color:#58a6ff}
+    .form-error{margin-bottom:16px;padding:10px 14px;background:#490202;border:1px solid #f85149;border-radius:6px;color:#f85149;font-size:14px}
 </style>
 
 <div class="top-bar">
@@ -26,6 +27,7 @@
 </div>
 <div class="card">
     <form method="POST" action="{{ if .Job.ID }}/jobs/{{ .Job.ID }}/edit{{ else }}/jobs/new{{ end }}" onsubmit="return buildCron()">
+        {{ if .Error }}<div class="form-error" role="alert">{{ .Error }}</div>{{ end }}
         <!-- ── Job Type / Template Selector ────────────────────────────── -->
         <div class="form-group">
             <label for="predefined_job_id">Job Type</label>
@@ -151,6 +153,7 @@
 
             <!-- Hidden field submitted to server -->
             <input type="hidden" id="cron_expr" name="cron_expr">
+            <small style="color:#8b949e">6 fields: sec min hour day month weekday</small>
         </div>
         <!-- ── End Schedule Builder ────────────────────────── -->
 
@@ -182,7 +185,9 @@
 
         <div class="form-group" id="script_editor_group" style="display:none;">
             <label>System Script Configuration</label>
+            {{ if .ScriptMissing }}<div class="form-error" role="alert">Script file {{ .ScriptMissing }} not found. Paste your script or click 'Load default'.</div>{{ end }}
             <p style="font-size:12px;color:#8b949e;margin-bottom:8px;">You can view and modify the execution script below. Any changes will be cloned securely into your /data volume.</p>
+            <button type="button" class="btn btn-sm" style="margin-bottom:8px" onclick="loadDefaultScript()">Load default script</button>
             <textarea id="script_content" name="script_content" rows="15" style="font-family:monospace;white-space:pre;overflow:auto;background:#0d1117;color:#c9d1d9;padding:12px;width:100%;border:1px solid #30363d;border-radius:6px;resize:vertical;">{{ .CurrentScript }}</textarea>
         </div>
 
@@ -232,7 +237,7 @@
                         <label for="notify_on_success">On Success</label>
                     </div>
                     <div class="form-check" style="margin-bottom:6px;">
-                        <input type="checkbox" id="notify_on_failure" name="notify_on_failure" value="true" {{ if or .Job.NotifyOnFailure (not .Job.ID) }}checked{{ end }}>
+                        <input type="checkbox" id="notify_on_failure" name="notify_on_failure" value="true" {{ if or .Job.NotifyOnFailure (and (not .Job.ID) (not .Error)) }}checked{{ end }}>
                         <label for="notify_on_failure">On Failure (Recommended)</label>
                     </div>
                     <div class="form-check" style="margin-bottom:6px;">
@@ -243,7 +248,7 @@
                 <div>
                     <strong style="display:block;font-size:13px;color:#c9d1d9;margin-bottom:8px;">Delivery Channels</strong>
                     <div class="form-check" style="margin-bottom:6px;">
-                        <input type="checkbox" id="notify_web" name="notify_web" value="true" {{ if or .Job.NotifyWeb (not .Job.ID) }}checked{{ end }}>
+                        <input type="checkbox" id="notify_web" name="notify_web" value="true" {{ if or .Job.NotifyWeb (and (not .Job.ID) (not .Error)) }}checked{{ end }}>
                         <label for="notify_web">In-App (Bell Icon)</label>
                     </div>
                     <div class="form-check" style="margin-bottom:6px;">
@@ -415,8 +420,8 @@
                 break;
             }
         }
-        // if minute value not in step-5 list (edit mode), switch to custom
-        if (!found && (id === 'sd_min' || id === 'sw_min' || id === 'sm_min')) {
+        // any value not in the option list (e.g. "0 75 * * * *") -> keep the raw expr as custom
+        if (!found) {
             setType('custom');
         }
     }
@@ -425,6 +430,19 @@
     var existingCron = {{ if .Job.CronExpr }}'{{ .Job.CronExpr }}'{{ else }}'0 */5 * * * *'{{ end }};
     loadCronExpr(existingCron);
 })();
+
+// Suppress the implicit default-script fill when the stored script is
+// missing or the form is re-rendered after an error, so the default is
+// only ever loaded by the explicit "Load default script" action.
+window.scriptNoAutoFill = {{ if or .ScriptMissing .Error }}true{{ else }}false{{ end }};
+
+window.loadDefaultScript = function () {
+    var pSelect = document.getElementById('predefined_job_id');
+    if (!pSelect || pSelect.value === "") return;
+    var pjobDiv = document.getElementById('pjob_' + pSelect.value);
+    if (!pjobDiv) return;
+    document.getElementById('script_content').value = pjobDiv.querySelector('.pscript').value;
+};
 
 // Toggle visibility/disabled state based on selected template
 window.onPredefinedChange = function (userChanged) {
@@ -453,8 +471,21 @@ window.onPredefinedChange = function (userChanged) {
             if (userChanged && (!nameField.value || nameField.value.trim() === '')) nameField.value = defaultName;
             if (userChanged && (!descField.value || descField.value.trim() === '')) descField.value = defaultDesc;
 
-            if (!scriptBox.value.trim() || userChanged) {
-                scriptBox.value = defaultScript;
+            var currentScript = scriptBox.value;
+            if (!currentScript.trim()) {
+                if (!window.scriptNoAutoFill) {
+                    scriptBox.value = defaultScript;
+                }
+            } else if (userChanged) {
+                // Replace an unedited default left over from another job
+                // type; edited or stored text stays untouched.
+                var allDefaults = document.querySelectorAll('.pscript');
+                for (var i = 0; i < allDefaults.length; i++) {
+                    if (allDefaults[i].value === currentScript) {
+                        scriptBox.value = defaultScript;
+                        break;
+                    }
+                }
             }
         }
 

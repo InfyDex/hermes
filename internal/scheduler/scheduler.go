@@ -12,22 +12,36 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
+// ValidateCron reports whether expr is a valid schedule expression.
+// The implementation lives in models so the database store can reuse
+// it without an import cycle.
+func ValidateCron(expr string) error {
+	return models.ValidateCron(expr)
+}
+
 type Scheduler struct {
 	cron     *cron.Cron
 	db       *database.DB
 	executor *executor.Executor
+	backup   BackupRunner
 
-	mu      sync.Mutex
-	entries map[int64]cron.EntryID
+	mu             sync.Mutex
+	entries        map[int64]cron.EntryID
+	planEntries    map[int64]cron.EntryID
+	testEntries    map[int64]cron.EntryID // monthly restore tests, by plan
+	monitorEntries map[string]cron.EntryID
 }
 
 func New(db *database.DB, exec *executor.Executor) *Scheduler {
-	c := cron.New(cron.WithSeconds(), cron.WithChain(cron.Recover(cron.DefaultLogger)))
+	c := cron.New(cron.WithParser(models.CronParser), cron.WithChain(cron.Recover(cron.DefaultLogger)))
 	return &Scheduler{
-		cron:     c,
-		db:       db,
-		executor: exec,
-		entries:  make(map[int64]cron.EntryID),
+		cron:           c,
+		db:             db,
+		executor:       exec,
+		entries:        make(map[int64]cron.EntryID),
+		planEntries:    make(map[int64]cron.EntryID),
+		testEntries:    make(map[int64]cron.EntryID),
+		monitorEntries: make(map[string]cron.EntryID),
 	}
 }
 
@@ -81,6 +95,9 @@ func (s *Scheduler) addJob(job *models.Job) error {
 
 func (s *Scheduler) addJobLocked(job *models.Job) error {
 	jobCopy := *job
+	if err := ValidateCron(jobCopy.CronExpr); err != nil {
+		return err
+	}
 	entryID, err := s.cron.AddFunc(jobCopy.CronExpr, func() {
 		current, err := s.db.GetJob(jobCopy.ID)
 		if err != nil || current == nil || current.Status != models.JobStatusEnabled {

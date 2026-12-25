@@ -106,7 +106,31 @@ func (db *DB) migrate() error {
 		db.conn.Exec(stmt) // ignore errors if columns already exist
 	}
 
-	return db.migrateFleet()
+	if err := db.migrateFleet(); err != nil {
+		return err
+	}
+	if err := db.migrateBackups(); err != nil {
+		return err
+	}
+	if err := db.migrateBackupPlans(); err != nil {
+		return err
+	}
+	if err := db.migrateBackupRuns(); err != nil {
+		return err
+	}
+	if err := db.migrateBackupReceive(); err != nil {
+		return err
+	}
+	if err := db.migrateDiskSamples(); err != nil {
+		return err
+	}
+	if err := db.migrateMonitorState(); err != nil {
+		return err
+	}
+	if err := db.migrateMonitorSettings(); err != nil {
+		return err
+	}
+	return db.migrateBackupRestoreTests()
 }
 
 func (db *DB) ListJobs() ([]models.Job, error) {
@@ -252,6 +276,33 @@ func (db *DB) ListExecutions(jobID int64, limit int) ([]models.Execution, error)
 	for rows.Next() {
 		var e models.Execution
 		if err := rows.Scan(&e.ID, &e.JobID, &e.JobName, &e.StartTime, &e.EndTime,
+			&e.ExitCode, &e.Status, &e.LogPath, &e.Trigger); err != nil {
+			return nil, err
+		}
+		execs = append(execs, e)
+	}
+	return execs, rows.Err()
+}
+
+// ListRunningExecutions returns every execution whose status is still
+// "running", including stale rows left behind by a crashed run and rows
+// whose job has since been deleted (JobName is left empty; foreign keys
+// are not enforced so executions outlive their job). The log retention
+// sweep uses it to protect in-flight log files.
+func (db *DB) ListRunningExecutions() ([]models.Execution, error) {
+	rows, err := db.conn.Query(`
+		SELECT id, job_id, start_time, end_time, exit_code,
+		       status, log_path, trigger_type
+		FROM executions WHERE status = ? ORDER BY id`, models.ExecStatusRunning)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var execs []models.Execution
+	for rows.Next() {
+		var e models.Execution
+		if err := rows.Scan(&e.ID, &e.JobID, &e.StartTime, &e.EndTime,
 			&e.ExitCode, &e.Status, &e.LogPath, &e.Trigger); err != nil {
 			return nil, err
 		}
