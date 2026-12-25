@@ -115,7 +115,8 @@ func TestReceiveProgressReceiverCheck(t *testing.T) {
 
 func TestReceiveProgressGrowth(t *testing.T) {
 	f := newReceiveWeb(t, true)
-	f.serve(t, web.ReceiveInfo{UsageTTL: time.Nanosecond})
+	// Long enough for the first size to still be fresh as the baseline.
+	f.serve(t, web.ReceiveInfo{UsageTTL: 500 * time.Millisecond})
 	lock := f.write(t, "locks", strings.Repeat("a", 64), 0, 0)
 	if _, used := f.progress(t); used != "0 B" {
 		t.Fatalf("used = %q", used)
@@ -138,6 +139,31 @@ func TestReceiveProgressGrowth(t *testing.T) {
 	}
 	if got, _ := f.progress(t); got != "idle" {
 		t.Fatalf("activity after the upload = %q", got)
+	}
+}
+
+// A size cached before the upload was seen is no baseline for it.
+func TestReceiveProgressGrowthIgnoresOldSize(t *testing.T) {
+	const ttl = 200 * time.Millisecond
+	f := newReceiveWeb(t, true)
+	f.serve(t, web.ReceiveInfo{UsageTTL: ttl})
+	f.progress(t)
+	time.Sleep(2 * ttl)
+	f.write(t, "data", "pack", 2048, 0)
+	f.write(t, "locks", strings.Repeat("a", 64), 0, 0)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		activity, _ := f.progress(t)
+		if strings.Contains(activity, " more since ") {
+			if !strings.HasPrefix(activity, "upload in progress, 0 B more since ") {
+				t.Fatalf("activity = %q, want no growth", activity)
+			}
+			return
+		}
+		if activity != "upload in progress" || time.Now().After(deadline) {
+			t.Fatalf("activity = %q", activity)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

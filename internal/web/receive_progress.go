@@ -32,8 +32,8 @@ type receiveActivity struct {
 	Growth              usageGrowth
 }
 
-// usageGrowth is how much a repository grew since an upload was first
-// seen; Since is zero while there is nothing to compare.
+// usageGrowth is how much a repository grew since it was first measured
+// during an upload; Since is zero while there is nothing to compare.
 type usageGrowth struct {
 	Bytes int64
 	Since time.Time
@@ -150,7 +150,7 @@ func (c *usageCache) measure(dir string, e *usageEntry) {
 }
 
 // growth records whether an upload is running and returns how much the
-// repository grew since it was first seen.
+// repository grew since it was first measured during it.
 func (c *usageCache) growth(dir string, uploading bool) usageGrowth {
 	e := c.entry(dir)
 	c.mu.Lock()
@@ -163,7 +163,12 @@ func (c *usageCache) growth(dir string, uploading bool) usageGrowth {
 		return usageGrowth{}
 	}
 	if e.since.IsZero() || stale {
-		e.baseline, e.since = e.used, now
+		// An older size would count what was uploaded before now, so
+		// wait for the remeasurement.
+		e.since = time.Time{}
+		if now.Sub(e.measured) < c.ttl {
+			e.baseline, e.since = e.used, e.measured
+		}
 		return usageGrowth{}
 	}
 	// A prune in between can shrink the repository.
