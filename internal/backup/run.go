@@ -145,7 +145,13 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 	logRunLine(logFile, "plan %q started (destination %q, sources %d, pre-steps %d)",
 		plan.Name, destination.Location, len(plan.Sources), len(plan.PreSteps))
 
+	retries := newRetryLog(logFile, repo)
+	repo.onRetry = retries.line
+	// Runs before logFile is closed; see also the flush before the
+	// run is recorded.
+	defer retries.flush()
 	stats, warning, runErr := s.executePlan(ctx, plan, run.ID, repo, logFile)
+	retries.flush()
 	errMessage := ""
 	if runErr != nil {
 		// The error may quote restic or pre-step output, which can
@@ -193,6 +199,19 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 // scrub them once, for both the log and the run record.
 func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runID int64, repo Repo, logFile *os.File) (BackupStats, string, error) {
 	if err := ctx.Err(); err != nil {
+		return BackupStats{}, "", err
+	}
+	// Fail before dumping anything when the destination is dead.
+	phase := PhaseBackup
+	if len(plan.PreSteps) > 0 {
+		phase = PhasePreSteps
+	}
+	s.setPhase(runID, phase, "checking destination", logFile)
+	timeout := s.probeTimeout
+	if timeout == 0 {
+		timeout = defaultProbeTimeout
+	}
+	if err := s.restic.probe(ctx, repo, timeout); err != nil {
 		return BackupStats{}, "", err
 	}
 	preSteps := s.preSteps

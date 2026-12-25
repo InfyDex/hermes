@@ -25,6 +25,7 @@ func writeRetentionRestic(t *testing.T, dir string) string {
 		}
 	}
 	script := "#!/bin/sh\n" +
+		"[ \"$1\" = cat ] && exit 0\n" +
 		"printf '%s\\n' \"$*\" >> \"" + dir + "/calls\"\n" +
 		"cat \"" + dir + "/stdout.txt\"\n" +
 		"cat \"" + dir + "/stderr.txt\" >&2\n" +

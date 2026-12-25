@@ -67,6 +67,8 @@ func writeRecordingRestic(t *testing.T, dir string, exitCode int) string {
 		}
 	}
 	script := "#!/bin/sh\n" +
+		// The pre-run destination check is not recorded, unless asked for.
+		"[ \"$1\" = cat ] && [ ! -f \"" + dir + "/record-cat\" ] && exit 0\n" +
 		"printf '%s\\n' \"$@\" >> \"" + dir + "/argv\"\n" +
 		"env >> \"" + dir + "/env\"\n" +
 		"cat \"" + dir + "/stdout.txt\"\n" +
@@ -85,6 +87,7 @@ func writeBlockingRestic(t *testing.T, dir string) string {
 		t.Fatalf("write stdout: %v", err)
 	}
 	script := "#!/bin/sh\n" +
+		"[ \"$1\" = cat ] && exit 0\n" +
 		"printf '%s\\n' \"$@\" >> \"" + dir + "/argv\"\n" +
 		": > \"" + dir + "/entered\"\n" +
 		"i=0\n" +
