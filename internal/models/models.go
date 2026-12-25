@@ -98,6 +98,10 @@ type Peer struct {
 	Status     PeerStatus `json:"status"`
 	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// PairKey is the secret shared with this peer alone; PairKeyPending
+	// is one offered to it and not yet confirmed. Neither is serialized.
+	PairKey        string `json:"-"`
+	PairKeyPending string `json:"-"`
 }
 
 type NodeSettings struct {

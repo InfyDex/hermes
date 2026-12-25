@@ -30,8 +30,48 @@ func (db *DB) migrateFleet() error {
 	CREATE INDEX IF NOT EXISTS idx_peers_node_id ON peers(node_id);
 	CREATE INDEX IF NOT EXISTS idx_peers_status ON peers(status);
 	`
-	_, err := db.conn.Exec(schema)
-	return err
+	if _, err := db.conn.Exec(schema); err != nil {
+		return err
+	}
+	db.conn.Exec(`ALTER TABLE peers ADD COLUMN pair_key TEXT NOT NULL DEFAULT ''`)         // ignore error if column already exists
+	db.conn.Exec(`ALTER TABLE peers ADD COLUMN pair_key_pending TEXT NOT NULL DEFAULT ''`) // ignore error if column already exists
+	return nil
+}
+
+// SetPeerPairKeyPending records a key offered to a peer but not yet
+// confirmed by it. It leaves the current key in place.
+func (db *DB) SetPeerPairKeyPending(id int64, key string) error {
+	return db.updatePeerRow(`UPDATE peers SET pair_key_pending = ? WHERE id = ?`, key, id)
+}
+
+// SetPeerPairKey makes key the peer's key and drops any pending offer,
+// which the new key supersedes.
+func (db *DB) SetPeerPairKey(id int64, key string) error {
+	return db.updatePeerRow(`UPDATE peers SET pair_key = ?, pair_key_pending = '' WHERE id = ?`, key, id)
+}
+
+// PromotePeerPairKey makes the pending key current. It fails unless key
+// is still the pending one, so a replaced offer is never promoted.
+func (db *DB) PromotePeerPairKey(id int64, key string) error {
+	return db.updatePeerRow(`
+		UPDATE peers SET pair_key = pair_key_pending, pair_key_pending = ''
+		WHERE id = ? AND pair_key_pending = ? AND pair_key_pending != ''`, id, key)
+}
+
+// updatePeerRow runs an update that has to match a peer.
+func (db *DB) updatePeerRow(query string, args ...interface{}) error {
+	result, err := db.conn.Exec(query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("no matching peer")
+	}
+	return nil
 }
 
 func (db *DB) GetNodeSettings() (*models.NodeSettings, error) {
@@ -64,7 +104,7 @@ func (db *DB) SaveNodeSettings(s *models.NodeSettings) error {
 
 func (db *DB) ListPeers() ([]models.Peer, error) {
 	rows, err := db.conn.Query(`
-		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at
+		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at, pair_key, pair_key_pending
 		FROM peers ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
@@ -84,7 +124,7 @@ func (db *DB) ListPeers() ([]models.Peer, error) {
 
 func (db *DB) GetPeer(id int64) (*models.Peer, error) {
 	row := db.conn.QueryRow(`
-		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at
+		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at, pair_key, pair_key_pending
 		FROM peers WHERE id = ?`, id)
 	p, err := scanPeerRow(row)
 	if err == sql.ErrNoRows {
@@ -98,7 +138,7 @@ func (db *DB) GetPeer(id int64) (*models.Peer, error) {
 
 func (db *DB) GetPeerByNodeID(nodeID string) (*models.Peer, error) {
 	row := db.conn.QueryRow(`
-		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at
+		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at, pair_key, pair_key_pending
 		FROM peers WHERE node_id = ?`, nodeID)
 	p, err := scanPeerRow(row)
 	if err == sql.ErrNoRows {
@@ -112,7 +152,7 @@ func (db *DB) GetPeerByNodeID(nodeID string) (*models.Peer, error) {
 
 func (db *DB) GetPeerByAddress(address string) (*models.Peer, error) {
 	row := db.conn.QueryRow(`
-		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at
+		SELECT id, node_id, name, address, peer_secret, status, last_seen_at, created_at, pair_key, pair_key_pending
 		FROM peers WHERE address = ?`, address)
 	p, err := scanPeerRow(row)
 	if err == sql.ErrNoRows {
@@ -157,6 +197,19 @@ func (db *DB) UpsertPeer(p *models.Peer) error {
 				return err
 			}
 			if _, err := db.conn.Exec(`DELETE FROM receive_repos WHERE peer_id IN `+merged, p.NodeID, p.ID); err != nil {
+				return err
+			}
+			// A merged row's pair keys survive it, unless the survivor
+			// already has a key of its own.
+			if _, err := db.conn.Exec(`
+				UPDATE peers SET (pair_key, pair_key_pending) = (
+					SELECT pair_key, pair_key_pending FROM peers
+					WHERE node_id = ? AND id != ? AND (pair_key != '' OR pair_key_pending != '')
+					ORDER BY pair_key = '', id LIMIT 1)
+				WHERE id = ? AND pair_key = '' AND pair_key_pending = '' AND EXISTS (
+					SELECT 1 FROM peers
+					WHERE node_id = ? AND id != ? AND (pair_key != '' OR pair_key_pending != ''))`,
+				p.NodeID, p.ID, p.ID, p.NodeID, p.ID); err != nil {
 				return err
 			}
 			if _, err := db.conn.Exec(`DELETE FROM peers WHERE node_id = ? AND id != ?`, p.NodeID, p.ID); err != nil {
@@ -234,7 +287,7 @@ type peerScanner interface {
 func scanPeerFields(s peerScanner) (models.Peer, error) {
 	var p models.Peer
 	var lastSeen sql.NullTime
-	err := s.Scan(&p.ID, &p.NodeID, &p.Name, &p.Address, &p.PeerSecret, &p.Status, &lastSeen, &p.CreatedAt)
+	err := s.Scan(&p.ID, &p.NodeID, &p.Name, &p.Address, &p.PeerSecret, &p.Status, &lastSeen, &p.CreatedAt, &p.PairKey, &p.PairKeyPending)
 	if err != nil {
 		return p, err
 	}
