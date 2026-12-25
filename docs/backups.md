@@ -55,7 +55,7 @@ S3-compatible backends (MinIO, Wasabi, Backblaze B2, ...) work the same way with
 **Fleet destinations.** Back up to a paired Fleet peer that has [receiving enabled](#receiving-backups-from-peers). On create, Hermes asks the peer for this node's repository and stores its URL (`rest:...`) and its rest-server user and password, sealed. Then use **Init** as usual. If the peer cannot be reached or refuses, nothing is saved (API: `502`).
 
 - One destination per peer: the peer holds one repository per node.
-- The peer is asked again when the peer or `share_password` changes, or a password is submitted. Re-enter the password to fetch new credentials, for example after the peer removed and re-added this node. Other edits work while the peer is offline.
+- The peer is asked again when the peer or `share_password` changes, or a password is submitted. Re-enter the password to fetch new credentials, for example after the pairing was [secured or re-secured](fleet-setup.md#after-securing), or the peer removed and re-added this node. Other edits work while the peer is offline.
 - `share_password` sends the repository password to the peer so it can prune and check the repository. **The peer can then read your backups.** Turning it off, changing the peer or type, or deleting the destination asks the peer to forget it. If the peer is unreachable during a delete or a change of peer or type, only a warning is logged and the peer keeps the password.
 - The repository is append-only, so plans skip `forget` and `prune`: their retention settings have no effect here.
 - A peer over its quota refuses new backups, including the lock file restic normally writes to read. Hermes therefore runs Test, snapshot listing, browsing, download, restore and restore tests with `--no-lock`. Do the same when using restic by hand: `restic --no-lock snapshots`.
@@ -297,12 +297,12 @@ Below, the **receiver** stores the data and the **sender** backs up to it.
          - /srv/hermes-receive:/mnt/receive
    ```
 
-3. **Pair the nodes** as in the [Fleet Setup Guide](fleet-setup.md#step-by-step-pairing). Pairing registers both sides, so it does not matter which one adds the other.
+3. **Pair the nodes** as in the [Fleet Setup Guide](fleet-setup.md#step-by-step-pairing). Pairing registers both sides, so it does not matter which one adds the other. The pairing must be [**secured**](fleet-setup.md#securing-a-pairing): check that **Fleet Settings** shows it, and click **Secure** if it says legacy.
 4. **Receiver:** open **Receive**, tick **Accept backups from Fleet peers** and save.
 5. **Sender:** open **Backups** and add a destination of type **fleet peer**: choose the peer, enter a new repository password and decide whether to [share it](#sharing-the-repository-password). Then run **Init**, and create a [backup plan](#backup-plans) for it.
 6. **Receiver:** optionally set a quota and retention for the peer on the **Receive** page.
 
-Use a repository password that protects nothing else, and keep a copy outside Hermes. So that you can [restore after losing the sender](#after-losing-the-sender), also keep a copy of the sender's **Peer secret** (Fleet Settings).
+Use a repository password that protects nothing else, and keep a copy outside Hermes.
 
 ### Settings
 
@@ -317,15 +317,15 @@ The **Receive** page of the Web UI turns receiving on and off, shows the listen 
 
 A sender stores the URL when it creates the destination. After changing it, re-enter the repository password on the destination to fetch the new one.
 
-A paired peer gets its repository with `POST /api/fleet/backup/repo`, authenticated like a heartbeat (`Authorization: Bearer <the peer's own secret>`). The body is `{}`, optionally with `node_id` and `repo_password`; the reply has `url`, `username` and `password`, and asking again returns the same ones. It is refused while receiving is off. Sending `repo_password` shares the restic password so this node can prune and check the repository (`""` withdraws it); use HTTPS for the Hermes API when doing so.
+A paired peer gets its repository with `POST /api/fleet/backup/repo`, authenticated like a heartbeat with the pair key (`Authorization: Bearer <pair_key>`); a pairing that is not secured is refused (412). The body is `{}`, optionally with `node_id` and `repo_password`; the reply has `url`, `username` and `password`, and asking again returns the same ones. It is refused while receiving is off. Sending `repo_password` shares the restic password so this node can prune and check the repository (`""` withdraws it); use HTTPS for the Hermes API when doing so.
 
-The repository is tied to the secret the peer had when it was created, because any paired peer can register under another's node ID. After a peer regenerates its secret, its existing credentials keep working, but asking again is refused (409) until the receiver removes and re-adds the peer, which starts an empty repository.
+The repository is tied to the pair key. After the pairing is re-secured, the old rest-server password stops working; the sender's next request issues a new one for the same repository and data (see [After securing](fleet-setup.md#after-securing)). Regenerating a node's peer secret does not affect a secured pairing's backups.
 
 ### TLS or a trusted network
 
 Two connections carry secrets:
 
-- **The Hermes API** (pairing, and requesting a repository) carries peer secrets, the rest-server password and, if shared, the repository password. Put HTTPS in front of it, for example with a reverse proxy, and use `https://` peer URLs.
+- **The Hermes API** (pairing, securing, and requesting a repository) carries peer secrets, pair keys, the rest-server password and, if shared, the repository password. Put HTTPS in front of it, for example with a reverse proxy, and use `https://` peer URLs.
 - **The receive port** carries the rest-server password with each request. Set `HERMES_RECEIVE_TLS_CERT` and `HERMES_RECEIVE_TLS_KEY`, or terminate TLS in a proxy.
 
 Without TLS these cross the network in the clear (restic data itself stays encrypted), so only do that on a network you trust, such as a VPN between the nodes.
@@ -394,20 +394,9 @@ restic --no-lock snapshots        # asks for the password
 restic --no-lock restore <snapshot id> --target /srv/restore
 ```
 
-**From another machine**, if you saved the old sender's peer secret and the receiver still has that peer registered with it, ask for the repository's credentials and use restic directly:
+**From another machine**, copy that repository directory from the receiver (for example with `scp -r` or `rsync`) and point `RESTIC_REPOSITORY` at the copy. The network API cannot be used without the lost sender: it needs the pair key, which was in the sender's database and is never shown.
 
-```bash
-curl -X POST https://hermes-b.example.com/api/fleet/backup/repo \
-  -H 'Authorization: Bearer OLD_PEER_SECRET' -H 'Content-Type: application/json' -d '{}'
-# → {"url":"...","username":"...","password":"..."}
-
-export RESTIC_REPOSITORY=rest:<url>/
-export RESTIC_REST_USERNAME=<username> RESTIC_REST_PASSWORD=<password>
-restic --no-lock snapshots
-restic --no-lock restore <snapshot id> --target /srv/restore
-```
-
-A rebuilt sender has a new peer secret. To pair it under the same node ID or URL, the receiver must first remove the old peer. That keeps the data on disk but gives the new sender an **empty** repository, so restore what you need with one of the methods above.
+A rebuilt sender has no pair key, so the receiver must first remove the old peer before pairing again. That keeps the data on disk but gives the new sender an **empty** repository, so restore what you need as above.
 
 ## Execution log retention
 
