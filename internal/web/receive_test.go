@@ -93,7 +93,7 @@ func (f *receiveWebFixture) stored(t *testing.T) models.ReceiveRepo {
 func TestReceivePageOKAndOff(t *testing.T) {
 	f := newReceiveWeb(t, true)
 	body := f.page(t)
-	for _, want := range []string{":8123", "https://here.test:8123", "alpha-node", "never checked", "0 B / no limit", ">off<"} {
+	for _, want := range []string{":8123", "https://here.test:8123", "alpha-node", "never checked", "0 B</span> / no limit", ">off<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -110,6 +110,8 @@ func TestReceivePageOKAndOff(t *testing.T) {
 		Status: models.ReceiveCheckFailed, Message: "1 damaged files.", IntegrityOnly: true, CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	// A new server, which has no cached size.
+	f.serve(t, web.ReceiveInfo{Listen: ":8123"})
 	code, q := f.post(t, "/receive/settings", map[string]string{"enabled": "1"})
 	if code != http.StatusSeeOther || q.Get("notice") == "" {
 		t.Fatalf("enable: %d %v", code, q)

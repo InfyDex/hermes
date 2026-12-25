@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -210,14 +211,21 @@ func main() {
 
 	// Check and prune the repositories received from peers. A shutdown
 	// stops a running restic.
+	// The repositories the checker is working on: the receive page tells
+	// its locks apart from an upload's.
+	var checking sync.Map
 	receiveCtx, stopReceiveChecks := context.WithCancel(context.Background())
 	receiveChecker := &backup.ReceiveChecker{
-		Store:   db,
-		Sealer:  backupSealer,
-		Restic:  backup.Restic{CacheDir: cfg.Backup.CacheDir},
-		RepoDir: receiveServer.RepoDir,
-		Pruned:  receiveServer.Restart,
+		Store:  db,
+		Sealer: backupSealer,
+		Restic: backup.Restic{CacheDir: cfg.Backup.CacheDir},
+		RepoDir: func(r *models.ReceiveRepo) string {
+			checking.Store(r.Username, true)
+			return receiveServer.RepoDir(r)
+		},
+		Pruned: receiveServer.Restart,
 		OnFinished: func(repo models.ReceiveRepo, check models.ReceiveCheck) {
+			checking.Delete(repo.Username)
 			name := fmt.Sprintf("#%d", repo.PeerID)
 			if peer, err := db.GetPeer(repo.PeerID); err == nil && peer != nil {
 				name = peer.Name
@@ -261,7 +269,11 @@ func main() {
 	receiveURL := backup.ReceiveBaseURL(cfg.Receive.PublicURL, cfg.Server.DomainURL,
 		cfg.Receive.Listen, cfg.Receive.TLSCert != "")
 	webHandler.SetReceive(web.ReceiveInfo{Listen: cfg.Receive.Listen, URL: receiveURL,
-		Available: backupSealer != nil, RepoDir: receiveServer.RepoDir})
+		Available: backupSealer != nil, RepoDir: receiveServer.RepoDir,
+		Checking: func(r *models.ReceiveRepo) bool {
+			_, ok := checking.Load(r.Username)
+			return ok
+		}})
 	provisioner := &backup.Provisioner{
 		Store:   db,
 		Sealer:  backupSealer,
