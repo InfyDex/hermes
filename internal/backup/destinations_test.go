@@ -718,8 +718,8 @@ func TestServiceTestAndInitTimeout(t *testing.T) {
 	if result.Outcome != backup.OutcomeUnreachable {
 		t.Fatalf("outcome = %q, want unreachable", result.Outcome)
 	}
-	if !strings.Contains(result.Message, "deadline exceeded") {
-		t.Fatalf("message = %q, want deadline exceeded", result.Message)
+	if result.Message != "connection refused: s3.example" {
+		t.Fatalf("message = %q, want the cause and the host", result.Message)
 	}
 	got, err := svc.Get(d.ID)
 	if err != nil {
@@ -728,7 +728,7 @@ func TestServiceTestAndInitTimeout(t *testing.T) {
 	if got.LastTestAt == nil || got.LastTestOK {
 		t.Fatalf("expired test not recorded: at=%v ok=%v", got.LastTestAt, got.LastTestOK)
 	}
-	if !strings.Contains(got.LastTestMessage, "deadline exceeded") {
+	if got.LastTestMessage != result.Message {
 		t.Fatalf("last_test_message = %q", got.LastTestMessage)
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -334,9 +335,10 @@ func (s *Service) Delete(id int64) error {
 // records the outcome in last_test_*. The error is non-nil only when
 // the stored secrets cannot be opened or the outcome cannot be
 // recorded; the TestResult itself describes the repository. When the
-// caller's context carries no deadline, TestTimeout is applied (the
-// call then ends as unreachable), and the outcome is recorded even
-// when the deadline fired.
+// caller's context carries no deadline, TestTimeout, or else
+// defaultConnectTimeout, is applied (the call then ends as
+// unreachable), and the outcome is recorded even when the deadline
+// fired. The output of a failed test goes to the server log.
 func (s *Service) Test(ctx context.Context, id int64) (TestResult, error) {
 	if s.sealer == nil {
 		return TestResult{}, ErrBackupsDisabled
@@ -349,9 +351,19 @@ func (s *Service) Test(ctx context.Context, id int64) (TestResult, error) {
 	if err != nil {
 		return TestResult{}, err
 	}
-	ctx, cancel := s.withTestTimeout(ctx)
-	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		timeout := s.TestTimeout
+		if timeout <= 0 {
+			timeout = defaultConnectTimeout
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	result := s.restic.Test(ctx, repo)
+	if result.Outcome != OutcomeOK {
+		log.Printf("backup: test of destination %d: %s: %q", id, result.Outcome, result.Detail)
+	}
 	if err := s.db.SetBackupDestinationTestResult(id, result.Outcome == OutcomeOK, result.Message); err != nil {
 		return result, fmt.Errorf("backup: record test result: %w", err)
 	}

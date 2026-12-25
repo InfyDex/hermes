@@ -68,7 +68,7 @@ S3-compatible backends (MinIO, Wasabi, Backblaze B2, ...) work the same way with
 
 ## Test and Init
 
-- **Test** runs `restic cat config` against the repository and records the outcome: `ok`, `not_initialised`, `wrong_password` or `unreachable` (anything else, including a timeout). Calls without a caller deadline are bounded by a 60-second default timeout.
+- **Test** runs `restic cat config` against the repository and records the outcome: `ok`, `not_initialised`, `wrong_password` or `unreachable` (anything else, including a timeout). Calls without a caller deadline give up after 15 seconds (**Init**, snapshot listing and browsing keep 60 seconds). A failed test reports one line, such as `connection refused: backup.example:8000`, `no response within 15s: backup.example:8000` or `wrong password or no key found`; restic's full output, with secrets and URL credentials redacted, goes to the server log.
 - **Init** runs `restic init`. It fails if the repository already exists (the restic error is shown, scrubbed).
 - **Delete** removes the destination configuration only; repository data is never touched.
 

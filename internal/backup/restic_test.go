@@ -202,11 +202,11 @@ func TestResticTestTimeoutIsUnreachable(t *testing.T) {
 	if got.Outcome != backup.OutcomeUnreachable {
 		t.Fatalf("outcome = %q, want unreachable", got.Outcome)
 	}
-	if !strings.Contains(got.Message, "deadline exceeded") {
-		t.Fatalf("message = %q, want deadline exceeded", got.Message)
+	if got.Message != "connection refused: s3.example" {
+		t.Fatalf("message = %q, want the cause and the host", got.Message)
 	}
-	if !strings.Contains(got.Message, "connection refused") {
-		t.Fatalf("message = %q, want stderr tail with the cause", got.Message)
+	if !strings.Contains(got.Detail, "Unable to open list") {
+		t.Fatalf("detail = %q, want restic's output", got.Detail)
 	}
 }
 
