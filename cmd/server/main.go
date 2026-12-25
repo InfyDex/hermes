@@ -252,6 +252,11 @@ func main() {
 		return secret
 	}
 	apiRouter.Handle("/fleet/handshake", auth.PeerAuthMiddleware(peerSecret)(http.HandlerFunc(apiHandler.FleetHandshake))).Methods("POST")
+	// An offer shows membership with this node's secret; so does the
+	// confirmation this node gets back for its own offers.
+	pairAuth := auth.PeerAuthMiddleware(peerSecret)
+	apiRouter.Handle("/fleet/pairkey", pairAuth(api.FleetPairKeyOffer(fleetMgr))).Methods("POST")
+	apiRouter.Handle("/fleet/pairkey/confirm", pairAuth(api.FleetPairKeyConfirm(fleetMgr))).Methods("POST")
 	apiRouter.Handle("/fleet/heartbeat", auth.PeerHeartbeatMiddleware(fleetMgr.AuthenticatePeerSecret)(http.HandlerFunc(apiHandler.FleetHeartbeat))).Methods("POST")
 	receiveURL := backup.ReceiveBaseURL(cfg.Receive.PublicURL, cfg.Server.DomainURL,
 		cfg.Receive.Listen, cfg.Receive.TLSCert != "")
