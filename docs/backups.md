@@ -38,6 +38,7 @@ Jobs run as the same user as the Hermes server, so in principle a job could read
 | `location` | local, s3 | Local: absolute, clean path. S3: must start with `s3:`. Fleet: set by the peer, input ignored. |
 | `peer_id` | fleet only | ID of the paired Fleet peer. |
 | `share_password` | no | Fleet only, default `false`; see below. |
+| `prune` | no | Default `true`; a `PUT` that omits it keeps the current value. `false` makes retention only mark snapshots as forgotten (`restic forget` without `--prune`), for repositories Hermes must not delete from. Always `false` for Fleet destinations, where `true` is rejected (`400`). |
 | `password` | yes | The restic repository password. Sealed at rest. |
 | `access_key`, `secret_key` | s3 only | Both required for S3 destinations; silently dropped for local ones. |
 | `region` | no | Passed to restic as `AWS_DEFAULT_REGION`. Not a secret. |

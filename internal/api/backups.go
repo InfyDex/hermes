@@ -37,6 +37,7 @@ type backupDestinationResponse struct {
 	HasSecretKey    bool       `json:"has_secret_key"`
 	PeerID          int64      `json:"peer_id,omitempty"`
 	SharePassword   bool       `json:"share_password,omitempty"`
+	Prune           bool       `json:"prune"`
 }
 
 func backupDestinationResponseFor(d *models.BackupDestination) backupDestinationResponse {
@@ -56,6 +57,8 @@ func backupDestinationResponseFor(d *models.BackupDestination) backupDestination
 		HasSecretKey:    d.SealedSecretKey != "",
 		PeerID:          d.PeerID,
 		SharePassword:   d.SharePassword,
+		// Fleet rows saved before the flag existed still say true.
+		Prune: d.Prune && d.Type != backup.DestinationTypeFleet,
 	}
 }
 
