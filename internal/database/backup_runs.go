@@ -144,6 +144,29 @@ func (db *DB) ListBackupRuns(planID int64, limit int) ([]models.BackupRun, error
 	return out, rows.Err()
 }
 
+// ListRunningBackupRuns returns every run still marked "running",
+// oldest first.
+func (db *DB) ListRunningBackupRuns() ([]models.BackupRun, error) {
+	rows, err := db.conn.Query(`
+		SELECT id, plan_id, started_at, finished_at, status, snapshot_id,
+		       files_new, files_changed, bytes_added, bytes_total, duration_s, error, warning, log_path
+		FROM backup_runs WHERE status = ? ORDER BY id`, models.BackupRunStatusRunning)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.BackupRun
+	for rows.Next() {
+		r, err := scanBackupRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ListOldBackupRuns returns the runs that started before the cutoff
 // and are no longer running, oldest first. A run still marked "running"
 // is never returned: the retention sweep must not delete the record or
