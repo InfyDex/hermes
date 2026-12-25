@@ -304,6 +304,9 @@ func TestRunPlanPreStepDumpsAreBackedUpAndRemoved(t *testing.T) {
 	if !strings.Contains(argv, filepath.Dir(staging)) {
 		t.Errorf("restic did not back up the staging directory %q:\n%s", filepath.Dir(staging), argv)
 	}
+	if !strings.Contains(argv, "--host\nhermes\n") && !strings.Contains(argv, "--host hermes") {
+		t.Errorf("restic backup has no stable --host:\n%s", argv)
+	}
 	if left := stagingEntries(t, f.staging); len(left) != 0 {
 		t.Errorf("staging base still holds %q, want it empty", left)
 	}

@@ -14,9 +14,9 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/testutil"
 )
 
-// Real restic: keep_last 1 with pre-steps (a new staging path per run),
+// Real restic: keep_last 1 with pre-steps,
 // two plans with the same sources in one repository, a snapshot from
-// another host name and an untagged one from before plan tags.
+// another host name and per-run staging path, and an untagged one from before plan tags.
 func TestIntegrationResticRetentionByPlan(t *testing.T) {
 	bin := realResticBin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -99,7 +99,9 @@ func TestIntegrationResticRetentionByPlan(t *testing.T) {
 	if tag == "" {
 		t.Fatalf("no plan tag: %+v", snapshots())
 	}
-	restic("backup", "--host", "old-container", "--tag", tag, src)
+	oldStaging := filepath.Join(staging, "plan-1-1700000000000000000")
+	writeFile(t, filepath.Join(oldStaging, "db.sql"), "old")
+	restic("backup", "--host", "old-container", "--tag", tag, src, oldStaging)
 	other := run(two)
 
 	for range 2 {

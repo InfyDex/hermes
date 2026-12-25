@@ -125,20 +125,41 @@ func TestBuildPreStepCommand(t *testing.T) {
 }
 
 func TestStagingDirFor(t *testing.T) {
-	runAt := time.Unix(1700000000, 123456789)
-	got := backup.StagingDirFor("/data/backup-staging", 42, runAt)
-	want := filepath.Join("/data/backup-staging", fmt.Sprintf("plan-42-%d", runAt.UnixNano()))
-	if got != want {
+	got := backup.StagingDirFor("/data/backup-staging", 42)
+	if want := filepath.Join("/data/backup-staging", "plan-42"); got != want {
 		t.Fatalf("StagingDirFor() = %q, want %q", got, want)
 	}
-
-	other := backup.StagingDirFor("/data/backup-staging", 42, runAt.Add(time.Nanosecond))
-	if got == other {
-		t.Fatal("expected distinct staging dirs for distinct run times")
-	}
-	otherPlan := backup.StagingDirFor("/data/backup-staging", 43, runAt)
-	if got == otherPlan {
+	if got == backup.StagingDirFor("/data/backup-staging", 43) {
 		t.Fatal("expected distinct staging dirs for distinct plan ids")
+	}
+}
+
+func TestPreStepExecutorEmptiesStaleStagingDir(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "staging")
+	dir := backup.StagingDirFor(base, 7)
+	stale := filepath.Join(dir, "stale.sql")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("old dump"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exec := backup.PreStepExecutor{StagingBase: base, Runner: &fakePreStepRunner{}}
+	got, err := exec.Run(context.Background(), 7, []models.BackupPreStep{
+		{Type: models.PreStepTypeCustom, Command: "echo host", OutputFile: "host.out"},
+	})
+	if err != nil || got != dir {
+		t.Fatalf("Run() = %q, %v, want %q", got, err, dir)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale dump still present: %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o700 {
+		t.Errorf("staging dir mode = %o, want 700", mode)
 	}
 }
 
@@ -266,8 +287,8 @@ func TestPreStepExecutorRun(t *testing.T) {
 		if dir == "" || filepath.Dir(dir) != base {
 			t.Fatalf("Run() = %q, want a dir under %q", dir, base)
 		}
-		if !strings.HasPrefix(filepath.Base(dir), "plan-7-") {
-			t.Fatalf("staging dir %q does not follow plan-<id>-<ts>", dir)
+		if filepath.Base(dir) != "plan-7" {
+			t.Fatalf("staging dir %q is not plan-<id>", dir)
 		}
 		if len(fake.calls) != 2 {
 			t.Fatalf("runner called %d times, want 2", len(fake.calls))

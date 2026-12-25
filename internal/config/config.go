@@ -56,7 +56,7 @@ type ReceiveConfig struct {
 
 type BackupConfig struct {
 	Key string
-	// StagingDir is the base directory for per-run backup staging
+	// StagingDir is the base directory for per-plan backup staging
 	// directories (database pre-step dumps). Defaults to a
 	// "backup-staging" subdirectory of the data directory.
 	// Override with HERMES_BACKUP_STAGING_DIR.
@@ -202,7 +202,7 @@ func Load() (*Config, error) {
 		cfg.Backup.Key = envBackupKey
 	}
 	// HERMES_BACKUP_STAGING_DIR is optional: the base directory for
-	// per-run backup staging directories. It must be absolute.
+	// per-plan backup staging directories. It must be absolute.
 	if envStaging := os.Getenv("HERMES_BACKUP_STAGING_DIR"); envStaging != "" {
 		if !filepath.IsAbs(envStaging) {
 			return nil, fmt.Errorf("HERMES_BACKUP_STAGING_DIR must be an absolute path")
