@@ -42,11 +42,11 @@ func TestResolveExcludes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ResolveExcludes: %v", err)
 		}
-		want := []string{"/tmp/*", "/var/tmp/*", "*/tmp/*", "/extra/*"}
+		want := []string{"/tmp/*", "/var/tmp/*", "*/tmp/*", "/extra/*"} // */tmp/* is custom here
 		if !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
-		if len(got) != len(backup.ExcludePresets["tmp"])+1 {
+		if len(got) != len(backup.ExcludePresets["tmp"])+2 {
 			t.Fatalf("dedupe failed: %v", got)
 		}
 	})

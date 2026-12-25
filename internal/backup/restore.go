@@ -97,8 +97,8 @@ func confineTarget(targetDir, restoreRoot string) (string, error) {
 	return target, nil
 }
 
-// globEscaper makes a literal path safe as a restic --include pattern,
-// which would otherwise read *, ?, [ and \ as glob syntax and silently
+// globEscaper makes a literal path safe as a restic include or exclude
+// pattern, which would otherwise read *, ?, [ and \ as glob syntax and silently
 // restore nothing for a file such as "a[1].txt".
 var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 

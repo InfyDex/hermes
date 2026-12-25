@@ -22,7 +22,7 @@ var ExcludePresets = map[string][]string{
 	"lost+found":     {"lost+found", "*/lost+found/*"},
 	"node_modules":   {"node_modules", "*/node_modules/*"},
 	"thumbnails":     {".thumbnails/*", "*/.thumbnails/*", "*/Thumbnails/*"},
-	"tmp":            {"/tmp/*", "/var/tmp/*", "*/tmp/*"},
+	"tmp":            {"/tmp/*", "/var/tmp/*"},
 }
 
 // ResolveExcludes expands the named presets and appends the custom
@@ -52,6 +52,16 @@ func ResolveExcludes(presets, custom []string) ([]string, error) {
 		add(pattern)
 	}
 	return out, nil
+}
+
+// includeStaging returns excludes followed by a negated pattern for the
+// staging directory, so that no preset or custom pattern drops a
+// pre-step dump: restic lets the last matching pattern win.
+func includeStaging(excludes []string, stagingDir string) []string {
+	if stagingDir == "" || len(excludes) == 0 {
+		return excludes
+	}
+	return append(excludes, "!"+globEscaper.Replace(stagingDir))
 }
 
 // ValidateSources checks backup source paths. Every path must be

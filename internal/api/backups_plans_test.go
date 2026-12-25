@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -738,4 +739,51 @@ func mustSealer(t *testing.T) *backup.Sealer {
 		t.Fatalf("NewSealer: %v", err)
 	}
 	return sealer
+}
+
+func TestBackupPlanEnabledDefaults(t *testing.T) {
+	root, db, _, _ := newBackupPlansTestStack(t, writeBackupFakeRestic(t, "exit 0"))
+	sealer, err := backup.NewSealer(backupAPIKey)
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
+	dest := seedPlanDestination(t, db, sealer)
+
+	// send returns the enabled state stored after the request.
+	send := func(method, path, name string, enabled interface{}, wantCode int) (int64, bool) {
+		t.Helper()
+		body := map[string]interface{}{
+			"name": name, "destination_id": dest.ID,
+			"sources": []string{"/srv/data"}, "cron_expr": "0 30 4 * * *",
+		}
+		if enabled != nil {
+			body["enabled"] = enabled
+		}
+		rr := httptest.NewRecorder()
+		root.ServeHTTP(rr, backupRequest(t, method, path, body))
+		if rr.Code != wantCode {
+			t.Fatalf("%s %s status=%d body=%s", method, path, rr.Code, rr.Body.String())
+		}
+		id := planIDOf(t, decodeBackupMap(t, rr))
+		plan, err := db.GetBackupPlan(id)
+		if err != nil || plan == nil {
+			t.Fatalf("GetBackupPlan = %v, %v", plan, err)
+		}
+		return id, plan.Enabled
+	}
+
+	for _, tc := range []struct {
+		name    string
+		enabled interface{}
+		want    bool
+	}{{"omitted", nil, true}, {"on", true, true}, {"off", false, false}} {
+		id, got := send(http.MethodPost, "/backups/plans", tc.name, tc.enabled, http.StatusCreated)
+		if got != tc.want {
+			t.Errorf("create %s: enabled = %v, want %v", tc.name, got, tc.want)
+		}
+		path := "/backups/plans/" + strconv.FormatInt(id, 10)
+		if _, got = send(http.MethodPut, path, tc.name, nil, http.StatusOK); got != tc.want {
+			t.Errorf("update without enabled of %s plan: enabled = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

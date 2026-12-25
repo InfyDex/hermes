@@ -114,7 +114,8 @@ func (h *backupPlanHandlers) listPlans(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *backupPlanHandlers) createPlan(w http.ResponseWriter, r *http.Request) {
-	var in models.BackupPlan
+	// Fields absent from the body keep these defaults.
+	in := models.BackupPlan{Enabled: true}
 	if err := decodeBackupBody(w, r, &in); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -167,7 +168,8 @@ func (h *backupPlanHandlers) updatePlan(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "not found", http.StatusNotFound)
 		return
 	}
-	var in models.BackupPlan
+	// A body without "enabled" keeps the current value.
+	in := models.BackupPlan{Enabled: existing.Enabled}
 	if err := decodeBackupBody(w, r, &in); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
