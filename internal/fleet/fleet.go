@@ -33,9 +33,10 @@ const (
 )
 
 // ErrPeerConflict is returned when pairing would take over a registered
-// peer: its node ID or address without its secret, its secret from another
-// record, or, on an inbound handshake, a new node ID or address for it.
-var ErrPeerConflict = errors.New("pairing conflicts with a registered peer (node ID, address or secret); remove that peer on this node, then pair again")
+// peer: any change to a secured one, its node ID or address without its
+// secret, its secret from another record, or, on an inbound handshake, a
+// new node ID or address for it.
+var ErrPeerConflict = errors.New("pairing conflicts with a registered peer (node ID, address or secret); remove that peer on this node (on both nodes if the pairing is secured), then pair again")
 
 type Manager struct {
 	db       *database.DB
@@ -251,6 +252,11 @@ func (m *Manager) AddPeer(name, address, peerSecret string) (*models.Peer, error
 		}
 		return nil, fmt.Errorf("handshake ok but failed to save peer locally (retry add peer): %w", err)
 	}
+	// The peer is paired either way: if setup fails, say because the peer
+	// is too old, the record stays unsecured and setup can be run again.
+	if err := m.SecurePeer(context.Background(), peer.ID); err != nil {
+		log.Printf("fleet: peer %d paired but not secured: %v", peer.ID, err)
+	}
 	return peer, nil
 }
 
@@ -313,8 +319,8 @@ func (m *Manager) HandleHandshake(payload models.FleetPeerPayload) (models.Fleet
 // registerPeer saves a peer from either side of a handshake. Every paired
 // peer knows this node's secret, so an inbound handshake does not say who
 // is calling, and an outbound one only has the remote's word for its node
-// ID. A record is only replaced along with the secret it is registered
-// with, and no two records may hold one secret. That secret is also known
+// ID. A secured record is never replaced; it has to be removed first. Any
+// other is only replaced along with the secret it is registered with, and no two records may hold one secret. That secret is also known
 // to the peer's other peers, so only adminURL, set when this node's admin
 // typed the address, may change a record's node ID or address. UpsertPeer
 // matches on node ID and on address, so both are checked.
@@ -331,7 +337,8 @@ func (m *Manager) registerPeer(peer *models.Peer, adminURL bool) error {
 		sameID, sameAddr := p.NodeID == peer.NodeID, p.Address == peer.Address
 		known := sameID || sameAddr
 		moved := known && !adminURL && !(sameID && sameAddr)
-		if known != auth.SafeSecretEqual(p.PeerSecret, peer.PeerSecret) || moved {
+		secured := known && p.PairKey != ""
+		if secured || known != auth.SafeSecretEqual(p.PeerSecret, peer.PeerSecret) || moved {
 			log.Printf("fleet: rejected pairing that conflicts with peer %d", p.ID)
 			return ErrPeerConflict
 		}
@@ -411,19 +418,46 @@ func (m *Manager) PeerByToken(token string) (*models.Peer, error) {
 	return &matched[0], nil
 }
 
-func (m *Manager) peerBySecret(secret string) (*models.Peer, error) {
+// peerBySecret returns the peer that may authenticate with token: by its
+// pair key once secured, by its node secret before. A pending key is also
+// accepted and made current, which recovers from a lost reply to our offer.
+func (m *Manager) peerBySecret(token string) (*models.Peer, error) {
+	if token == "" {
+		return nil, nil
+	}
 	peers, err := m.db.ListPeers()
 	if err != nil {
 		return nil, err
 	}
 	var matched *models.Peer
 	for i := range peers {
-		if auth.SafeSecretEqual(secret, peers[i].PeerSecret) {
-			p := peers[i]
+		p := peers[i]
+		if p.PairKeyPending != "" && auth.SafeSecretEqual(token, p.PairKeyPending) {
+			return m.promotePending(p.ID, token)
+		}
+		current := p.PairKey
+		if current == "" {
+			current = p.PeerSecret
+		}
+		if auth.SafeSecretEqual(token, current) {
 			matched = &p
 		}
 	}
 	return matched, nil
+}
+
+// promotePending makes key, the peer's pending key, current.
+func (m *Manager) promotePending(id int64, key string) (*models.Peer, error) {
+	promoteErr := m.db.PromotePeerPairKey(id, key)
+	peer, err := m.db.GetPeer(id)
+	if err != nil {
+		return nil, err
+	}
+	// Another request may have promoted it first.
+	if peer == nil || peer.PairKey != key {
+		return nil, promoteErr
+	}
+	return peer, nil
 }
 
 func (m *Manager) UpdateLocal(name string, regenerateSecret bool) (*models.NodeSettings, error) {
@@ -512,7 +546,12 @@ func (m *Manager) checkPeers() {
 }
 
 func (m *Manager) pingPeer(peer models.Peer, local *models.NodeSettings, payload models.FleetPeerPayload) {
-	err := m.postPeer(addressJoin(peer.Address, "/api/fleet/heartbeat"), local.PeerSecret, payload)
+	// A secured peer only ever gets the pair key, never the node secret.
+	secret := peer.PairKey
+	if secret == "" {
+		secret = local.PeerSecret
+	}
+	err := m.postPeer(addressJoin(peer.Address, "/api/fleet/heartbeat"), secret, payload)
 	now := time.Now().UTC()
 
 	m.mu.Lock()

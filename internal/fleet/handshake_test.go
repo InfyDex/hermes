@@ -68,8 +68,13 @@ func TestAddPeerCannotTakeOverRegisteredPeer(t *testing.T) {
 		t.Fatalf("pair victim: %v", err)
 	}
 
-	// A remote that answers the handshake with the victim's node ID.
-	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// A remote that answers the handshake with the victim's node ID, and
+	// has no pair-key support.
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/fleet/handshake" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(models.FleetNodeInfo{NodeID: "victim", Name: "Evil"})
 	}))
 	t.Cleanup(evil.Close)
