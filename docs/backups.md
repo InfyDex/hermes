@@ -228,6 +228,8 @@ Open **Backups** in the navigation (`/backups`) to list destinations with their 
 
 **Backup plans** (`/backup-plans`, linked from the destinations page) lists each plan with its destination, schedule, enabled state, last run and next run. From there you can create, edit and delete plans, start a run with **Run now** (ignores the daily window), and open **History**: the last 50 runs, each with its statistics and the last 64 KiB of its log. Without `HERMES_BACKUP_KEY` only history and Delete remain available.
 
+While a backup is running, the plans list and the history show a progress bar with the current step (for example `dumping postgres`), percent, estimated time left, speed and up to three of the files being read. Both pages check every 3 seconds and update their table when a run starts or finishes, without reloading. Percent and ETA come from restic and apply only to the file backup itself: during pre-steps and retention the bar is indeterminate. restic keeps counting while it scans the sources, so early in a run the percent can go down and the ETA can be unknown.
+
 **Snapshots** (from the destinations list) browses a repository; see [Restoring](#restoring).
 
 ## Restoring

@@ -29,6 +29,13 @@ import (
 // under the temp dir), like main.go wires it.
 func newBackupPlansWeb(t *testing.T, bin string) (*mux.Router, *auth.SessionStore, *database.DB, *scheduler.Scheduler) {
 	t.Helper()
+	root, store, db, sched, _ := newBackupPlansWebService(t, bin)
+	return root, store, db, sched
+}
+
+// newBackupPlansWebService also returns the backup service.
+func newBackupPlansWebService(t *testing.T, bin string) (*mux.Router, *auth.SessionStore, *database.DB, *scheduler.Scheduler, *backup.Service) {
+	t.Helper()
 	db, exec, sched, _ := testutil.TestStack(t)
 	sealer := newBackupWebSealer(t)
 	base := t.TempDir()
@@ -47,7 +54,7 @@ func newBackupPlansWeb(t *testing.T, bin string) (*mux.Router, *auth.SessionStor
 	webRouter := root.NewRoute().Subrouter()
 	webRouter.Use(auth.SessionMiddleware(store))
 	w.RegisterRoutes(webRouter)
-	return root, store, db, sched
+	return root, store, db, sched, svc
 }
 
 func seedBackupPlan(t *testing.T, db *database.DB, destID int64, name string, enabled bool) *models.BackupPlan {

@@ -30,6 +30,7 @@ type backupPlanRow struct {
 	DestinationName string
 	LastRun         *models.BackupRun
 	NextRun         *time.Time
+	State           string
 }
 
 // backupPlanPreStepForm is one rendered pre-step row of the plan form.
@@ -58,9 +59,15 @@ func (w *Web) backupPlansPage(wr http.ResponseWriter, r *http.Request) {
 		return
 	}
 	destNames := w.backupDestinationNames()
+	tracked := w.trackedRuns()
 	rows := make([]backupPlanRow, 0, len(plans))
 	for _, plan := range plans {
 		row := backupPlanRow{BackupPlan: plan, DestinationName: destNames[plan.DestinationID]}
+		// Read before the run itself, so a change in between is seen
+		// by the first poll.
+		if live, err := w.planLive(plan.ID, tracked); err == nil {
+			row.State = live.State
+		}
 		if runs, err := w.db.ListBackupRuns(plan.ID, 1); err == nil && len(runs) > 0 {
 			row.LastRun = &runs[0]
 		}
@@ -287,6 +294,18 @@ func (w *Web) backupPlanRunsPage(wr http.ResponseWriter, r *http.Request) {
 		http.Error(wr, "not found", http.StatusNotFound)
 		return
 	}
+	// Read before the history, so a change in between is seen by the
+	// first poll.
+	live, err := w.planLive(id, w.trackedRuns())
+	if err != nil {
+		log.Printf("web: list backup runs of plan %d: %v", id, err)
+		http.Error(wr, "failed to load backup runs", http.StatusInternalServerError)
+		return
+	}
+	var runningID int64
+	if live.Run != nil {
+		runningID = live.Run.RunID
+	}
 	runs, err := w.db.ListBackupRuns(id, 50)
 	if err != nil {
 		log.Printf("web: list backup runs of plan %d: %v", id, err)
@@ -306,6 +325,8 @@ func (w *Web) backupPlanRunsPage(wr http.ResponseWriter, r *http.Request) {
 		"Title":       "Runs of " + plan.Name,
 		"Plan":        plan,
 		"Runs":        runs,
+		"State":       live.State,
+		"RunningID":   runningID,
 		"RestoreTest": restoreTest,
 		"Disabled":    !w.backup.Enabled(),
 		"Error":       r.URL.Query().Get("error"),

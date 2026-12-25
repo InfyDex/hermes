@@ -99,7 +99,7 @@
 </div>
 {{ end }}
 
-<div class="card">
+<div class="card" id="live"{{ if .Plan }} data-plan="{{ .Plan.ID }}" data-state="{{ .State }}"{{ end }}>
     {{ if not .Runs }}
     <div class="empty-state"><p>No runs yet.{{ if not .Disabled }} Use Run now to start one.{{ end }}</p></div>
     {{ else }}
@@ -116,6 +116,7 @@
                     {{ else if eq .Status "failed" }}<span class="badge badge-failed">failed</span>
                     {{ else if eq .Status "running" }}<span class="badge badge-running">running</span>
                     {{ else }}<span class="badge badge-disabled">skipped</span>{{ end }}
+                    {{ if eq .ID $.RunningID }}<div data-progress></div>{{ end }}
                 </td>
                 <td>{{ if .FinishedAt.Valid }}{{ duration .StartedAt .FinishedAt.Time }}{{ else }}-{{ end }}</td>
                 <td>{{ .FilesNew }} / {{ .FilesChanged }}</td>
@@ -132,5 +133,6 @@
     </table>
     {{ end }}
 </div>
+{{ template "backup_progress_script" }}
 {{ end }}
 {{ end }}
