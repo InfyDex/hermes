@@ -23,7 +23,7 @@ var (
 	ErrReceiveUnavailable = errors.New("receiving backups is not configured")
 	// ErrPeerSecretChanged means the caller's pairing has no key a
 	// repository can be bound to.
-	ErrPeerSecretChanged = errors.New("the pairing is not secured; secure it, then save the destination again")
+	ErrPeerSecretChanged = errors.New("the pairing is not secured; secure it, then edit the Fleet peer destination, re-enter the repository password, then save")
 	// ErrBadRepoPassword rejects an unusable repository password.
 	ErrBadRepoPassword = errors.New("invalid repository password")
 )

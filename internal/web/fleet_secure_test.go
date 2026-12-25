@@ -73,13 +73,13 @@ func TestFleetPageSecureState(t *testing.T) {
 	}
 
 	rr := post(action, extractCSRFFromBody(t, body))
-	if notice := redirectQuery(t, rr, "notice"); !strings.Contains(notice, "destination again") {
+	if notice := redirectQuery(t, rr, "notice"); !strings.Contains(notice, "re-enter the repository password") {
 		t.Fatalf("notice=%q", notice)
 	}
 
 	location := rr.Header().Get("Location")
 	body, _ = fleetSession(t, router, authenticatedRequest(t, store, http.MethodGet, location, ""))
-	for _, want := range []string{">secured<", ">Re-secure<", "Peer secured."} {
+	for _, want := range []string{">secured<", ">Re-secure<", "Peer secured.", "re-enter the repository password"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("secured page lacks %q: %s", want, body)
 		}

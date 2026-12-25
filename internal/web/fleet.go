@@ -43,7 +43,7 @@ func (w *Web) fleetSecurePeer(wr http.ResponseWriter, r *http.Request) {
 		http.Redirect(wr, r, "/fleet?error="+url.QueryEscape("Securing failed: "+err.Error()), http.StatusSeeOther)
 		return
 	}
-	notice := "Peer secured. On whichever node backs up to the other, save its Fleet peer backup destination again, or its backups will fail to authenticate."
+	notice := "Peer secured. On whichever node backs up to the other, edit the Fleet peer destination, re-enter the repository password, then save, or its backups will fail to authenticate."
 	http.Redirect(wr, r, "/fleet?notice="+url.QueryEscape(notice), http.StatusSeeOther)
 }
 

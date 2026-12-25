@@ -60,7 +60,7 @@
     </div>
     {{ else }}
     <p style="color:#d29922;font-size:13px">Before securing a peer, check its URL on <strong>both</strong> nodes: the new key is sent to the stored URL.</p>
-    <p style="color:#8b949e;font-size:13px"><strong>Legacy</strong> pairs use the node secrets and cannot send backups to each other. After <strong>Secure</strong> or <strong>Re-secure</strong>, save the Fleet peer backup destination again on whichever node backs up to the other, or its backups will fail to authenticate.</p>
+    <p style="color:#8b949e;font-size:13px"><strong>Legacy</strong> pairs use the node secrets and cannot send backups to each other. After <strong>Secure</strong> or <strong>Re-secure</strong>, on whichever node backs up to the other, edit the Fleet peer destination, re-enter the repository password, then save, or its backups will fail to authenticate.</p>
     <table>
         <thead>
             <tr><th>Name</th><th>Node ID</th><th>Status</th><th>Pairing</th><th>Address</th><th></th></tr>
