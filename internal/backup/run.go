@@ -141,6 +141,7 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 	}
 	s.progress.Start(run.ID, plan.ID, phase)
 	defer s.progress.Finish(run.ID)
+	s.saveProgress(run.ID, true, logFile)
 	logRunLine(logFile, "plan %q started (destination %q, sources %d, pre-steps %d)",
 		plan.Name, destination.Location, len(plan.Sources), len(plan.PreSteps))
 
@@ -164,7 +165,7 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 		// tests. The lock is kept until the run is recorded, so a test
 		// never picks a snapshot retention has just removed.
 		if forgetArgs(plan.Retention, destination.Prune) != nil {
-			s.progress.SetPhase(run.ID, PhaseRetention, "applying retention")
+			s.setPhase(run.ID, PhaseRetention, "applying retention", logFile)
 			lock := s.repoLock(plan.DestinationID)
 			lock.Lock()
 			defer lock.Unlock()
@@ -196,7 +197,7 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runI
 	}
 	preSteps := s.preSteps
 	preSteps.OnStep = func(step models.BackupPreStep) {
-		s.progress.SetPhase(runID, PhasePreSteps, preStepLabel(step))
+		s.setPhase(runID, PhasePreSteps, preStepLabel(step), logFile)
 	}
 	stagingDir, err := preSteps.Run(ctx, plan.ID, plan.PreSteps)
 	if err != nil {
@@ -230,14 +231,16 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runI
 	args = slices.Insert(args, 1, "--tag", planTag(plan))
 	if repo.Type == DestinationTypeFleet {
 		// The receiving node locks the repository while it checks and
-		// prunes: wait instead of failing.
-		args = slices.Insert(args, 1, "--retry-lock", "1h")
+		// prunes: wait instead of failing, longer than the receiver may
+		// work on one repository (receiveCheckTimeout).
+		args = slices.Insert(args, 1, "--retry-lock", fleetRetryLock)
 	}
 	logRunLine(logFile, "restic %s", strings.Join(args, " "))
 
-	s.progress.SetPhase(runID, PhaseBackup, "backing up files")
+	s.setPhase(runID, PhaseBackup, "backing up files", logFile)
 	stdout, stderr, err := s.restic.Backup(ctx, repo, func(status ResticStatus) {
 		s.progress.Update(runID, status)
+		s.saveProgress(runID, false, logFile)
 	}, args...)
 	writeResticOutput(logFile, stderr, repo)
 	stats, ok := parseResticSummary(stdout)
@@ -255,6 +258,53 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runI
 		logRunLine(logFile, "warning: restic reported no summary; recording no statistics")
 	}
 	return stats, "", nil
+}
+
+// fleetRetryLock is how long a Fleet backup waits for the receiver's
+// lock.
+const fleetRetryLock = "13h"
+
+// setPhase moves a run to a phase and persists the change.
+func (s *Service) setPhase(runID int64, phase ProgressPhase, step string, logFile *os.File) {
+	s.progress.SetPhase(runID, phase, step)
+	s.saveProgress(runID, true, logFile)
+}
+
+// saveProgress stores a snapshot of the run's progress on its record,
+// when one is due (see Tracker.due). A failure is logged and does not
+// affect the run.
+func (s *Service) saveProgress(runID int64, force bool, logFile *os.File) {
+	progress, ok := s.progress.due(runID, force)
+	if !ok {
+		return
+	}
+	// The file names only matter live: leave them out of the record.
+	progress.CurrentFiles = []string{}
+	data, err := json.Marshal(progress)
+	if err == nil {
+		err = s.db.SetBackupRunProgress(runID, string(data))
+	}
+	if err != nil {
+		logRunLine(logFile, "warning: save progress: %v", err)
+	}
+}
+
+// RunProgress returns the progress of a run: the live one while it is
+// in flight, otherwise the last snapshot saved on its record. It
+// reports false when there is neither.
+func (s *Service) RunProgress(runID int64) (Progress, bool, error) {
+	if progress, ok := s.progress.Get(runID); ok {
+		return progress, true, nil
+	}
+	data, err := s.db.GetBackupRunProgress(runID)
+	if err != nil || data == "" {
+		return Progress{}, false, err
+	}
+	var progress Progress
+	if err := json.Unmarshal([]byte(data), &progress); err != nil {
+		return Progress{}, false, fmt.Errorf("backup: read saved progress: %w", err)
+	}
+	return progress, true, nil
 }
 
 // startRun creates the run's row and its log file, returning both. The

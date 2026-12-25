@@ -16,10 +16,6 @@ import (
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
-// DefaultPreStepTimeout bounds a single pre-step when the caller's
-// context has no deadline of its own.
-const DefaultPreStepTimeout = 15 * time.Minute
-
 // PreStepRunner executes one pre-step command. argv is the full
 // command line (argv[0] is the binary); the runner must capture the
 // command's stdout into outFile, which lives inside the run's staging
@@ -273,10 +269,10 @@ func checkStagingOutputFile(name string) error {
 
 // PreStepExecutor runs a plan's pre-steps into a per-run staging
 // directory. StagingBase is the base directory (config
-// HERMES_BACKUP_STAGING_DIR); Timeout bounds each step when the
-// caller's context has no deadline of its own — when the caller sets a
-// deadline, that deadline wins for every step, so one step can consume
-// the whole run's budget; Runner executes the commands and defaults to
+// HERMES_BACKUP_STAGING_DIR); Timeout, when positive, bounds each step
+// whose caller's context has no deadline of its own — zero, the
+// default, means no limit, as dumping a large database can take
+// hours; Runner executes the commands and defaults to
 // DockerPreStepRunner when nil.
 //
 // Staging directories left behind by a crash (the process died before
@@ -307,11 +303,6 @@ func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.B
 	if runner == nil {
 		runner = DockerPreStepRunner{}
 	}
-	timeout := e.Timeout
-	if timeout <= 0 {
-		timeout = DefaultPreStepTimeout
-	}
-
 	stagingDir := StagingDirFor(e.StagingBase, planID, time.Now())
 	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
 		return "", fmt.Errorf("backup: pre-step: create staging directory: %w", err)
@@ -330,7 +321,7 @@ func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.B
 		if e.OnStep != nil {
 			e.OnStep(step)
 		}
-		if err := e.runStep(ctx, runner, timeout, argv, outFile, i, step.Type); err != nil {
+		if err := e.runStep(ctx, runner, argv, outFile, i, step.Type); err != nil {
 			_ = Cleanup(stagingDir)
 			return "", err
 		}
@@ -338,19 +329,15 @@ func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.B
 	return stagingDir, nil
 }
 
-// runStep runs one pre-step under a per-step timeout. When the
-// caller's context already has a deadline it is kept, so the caller's
-// bound always wins — note that this lets a single step consume the
-// whole run's budget, since every step shares the caller's deadline;
-// otherwise the executor's timeout applies per step.
-func (e PreStepExecutor) runStep(ctx context.Context, runner PreStepRunner, timeout time.Duration, argv []string, outFile string, index int, stepType string) error {
-	stepCtx := ctx
-	var cancel context.CancelFunc
-	if _, ok := ctx.Deadline(); !ok {
-		stepCtx, cancel = context.WithTimeout(ctx, timeout)
+// runStep runs one pre-step, under the executor's Timeout when one is
+// set and the caller's context carries no deadline.
+func (e PreStepExecutor) runStep(ctx context.Context, runner PreStepRunner, argv []string, outFile string, index int, stepType string) error {
+	if _, ok := ctx.Deadline(); !ok && e.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.Timeout)
 		defer cancel()
 	}
-	if err := runner.Run(stepCtx, argv, outFile); err != nil {
+	if err := runner.Run(ctx, argv, outFile); err != nil {
 		return fmt.Errorf("backup: pre-step %d (%s): %w", index, stepType, err)
 	}
 	return nil

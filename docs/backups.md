@@ -137,6 +137,8 @@ Pre-steps dump databases before the backup, so live database files are captured 
 
 Every plan execution writes a run record (`running` → `ok`, `failed` or `skipped`) and a log file `backup-<planID>-<runID>.log` in the logs directory. A plan never runs twice at the same time: a second run of a plan that is already running is refused and logged. On startup, runs a crashed process left marked `running` are marked `failed`. `GET /api/backups/runs/{id}` returns the run record plus the last 64 KiB of its log (`log_truncated` says whether more exists); a skipped run has no log file.
 
+A run has no time limit: a first backup of a large source may take days. Pre-steps, `restic backup` and retention run until they finish, so a hung pre-step command keeps its plan busy until Hermes restarts. Progress (phase, step, counters) is saved to the run record about every 30 seconds and on each phase change. A run cut off by a restart is marked failed at startup.
+
 ### Staging and cache directories
 
 - `HERMES_BACKUP_STAGING_DIR` — base directory for the per-run staging directories that hold pre-step dumps (default: a `backup-staging` subdirectory of the data directory). A run's staging directory is removed whatever the outcome; leftovers from a crash are swept at startup.
@@ -362,7 +364,7 @@ The retention counts apply to each of the sender's plans separately (by snapshot
 - **Only repositories whose password is shared** can be checked with restic or pruned: restic cannot read them otherwise.
 - **Without a shared password** the receiver verifies integrity only: restic names every file (except `config`) after the SHA-256 of its content, so Hermes re-reads the files, read-only, and compares. This catches corrupted and unreadable files, a missing `config` and a repository without any key, but **not** other missing files, and nothing is pruned. The result has `integrity_only` set. It is recorded as `locked` while a lock younger than 30 minutes exists, and as `skipped` until the repository is initialised.
 - The result (`ok`, `failed`, `locked` or `skipped`) is stored per peer. A failed check, verification or prune raises a critical alert, cleared by the next `ok` result of either kind (so an integrity `ok` also clears an earlier full-check failure that it cannot detect, such as missing packs); a repository locked at every check for over a week raises a warning.
-- restic locks keep a prune and a backup apart. The check waits up to 10 minutes for a running backup, and a Fleet backup waits up to 1 hour for the receiver (`--retry-lock`). Schedule them apart if your repositories take longer to check. Locks left by dead processes are removed with `restic unlock`.
+- restic locks keep a prune and a backup apart. The check waits up to 10 minutes for a running backup, and a Fleet backup waits up to 13 hours for the receiver (`--retry-lock`). Locks left by dead processes are removed with `restic unlock`.
 - A compromised sender cannot delete snapshots, but it can add ones with false timestamps so that keep counts drop the real ones.
 
 ### Receive status
