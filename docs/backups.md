@@ -85,7 +85,7 @@ A plan is a scheduled backup: which paths (sources) to copy to which destination
 | `exclude_presets` | no | Names of built-in presets (below); each expands to restic exclude patterns. |
 | `pre_steps` | no | Database dumps that run before the backup (below). |
 | `cron_expr` | yes | Six-field cron expression, seconds first: `0 30 2 * * *` = daily at 02:30:00. |
-| `enabled` | no | `false` unschedules the plan. |
+| `enabled` | no | Defaults to `true` on create; `false` unschedules the plan. A `PUT` that omits it keeps the current value. |
 | `bandwidth_up_kbps`, `bandwidth_down_kbps` | no | Passed to restic as `--limit-rate`; `0` = unlimited. |
 | `window_start`, `window_end` | no | `"HH:MM"` daily window; both bounds or neither, both inclusive. A window whose end is earlier than its start crosses midnight (`22:00`–`06:00` covers 22:00 through 06:00 the next morning). |
 | `restore_test` | no | `true` runs a [monthly restore test](#monthly-restore-test). |
@@ -294,7 +294,7 @@ curl -u admin:YOUR_PASSWORD -o report.txt \
 
 ### Monthly restore test
 
-A plan can opt in to a restore test with **Restore test** in the plan form, or `"restore_test": true` in the API (default `false`; like `enabled`, a `PUT` that omits it turns it off). It runs at 04:00 server time on the first day of each month while the plan is enabled. A month is not made up later if Hermes is not running at that time.
+A plan can opt in to a restore test with **Restore test** in the plan form, or `"restore_test": true` in the API (default `false`; a `PUT` that omits it turns it off). It runs at 04:00 server time on the first day of each month while the plan is enabled. A month is not made up later if Hermes is not running at that time.
 
 The test reads up to 5 files (at most 10 MiB each, 20 MiB in total) from the snapshot of the plan's latest run with status `ok`, checks their sizes and discards the data. Nothing is written to disk and `HERMES_RESTORE_DIR` is not needed. It is a sample, not a full verification of the repository.
 
