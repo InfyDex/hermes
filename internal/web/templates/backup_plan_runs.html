@@ -67,6 +67,10 @@
             <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
             <button type="submit" class="btn btn-primary">Run now</button>
         </form>
+        <form method="POST" action="/backup-plans/{{ .Plan.ID }}/restore-test" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+            <button type="submit" class="btn"{{ if $.TestRunning }} disabled{{ end }}>Run restore test now</button>
+        </form>
         {{ end }}
         <a href="/backup-plans" class="btn">Back to Plans</a>
         {{ end }}
@@ -84,19 +88,21 @@
 </div>
 {{ end }}
 
-{{ if and .Plan (or .Plan.RestoreTest .RestoreTest) }}
+{{ if and .Plan (or .Plan.RestoreTest .RestoreTest .TestRunning) }}
 <div class="card" style="margin-bottom:16px">
     <p style="margin:0">
         Restore test ({{ if .Plan.RestoreTest }}monthly{{ else }}off{{ end }}):
+        {{ if .TestRunning }}<span class="badge badge-running">running</span>{{ if .RestoreTest }} Last result:{{ end }}{{ end }}
         {{ with .RestoreTest }}
         {{ if eq .Status "ok" }}<span class="badge badge-success">ok</span>
         {{ else if eq .Status "failed" }}<span class="badge badge-failed">failed</span>
         {{ else }}<span class="badge badge-disabled">skipped</span>{{ end }}
         {{ formatTimeVal .TestedAt }}{{ if .SnapshotID }}, snapshot <code>{{ .SnapshotID }}</code>{{ end }}, files verified: {{ .Files }} ({{ formatBytes .Bytes }})
         {{ if .Error }}<span style="color:#8b949e">{{ .Error }}</span>{{ end }}
-        {{ else }}no result yet{{ end }}
+        {{ else }}{{ if not $.TestRunning }}no result yet{{ end }}{{ end }}
     </p>
 </div>
+{{ if .TestRunning }}<script>setTimeout(function () { location.reload(); }, 3000);</script>{{ end }}
 {{ end }}
 
 <div class="card" id="live"{{ if .Plan }} data-plan="{{ .Plan.ID }}" data-state="{{ .State }}"{{ end }}>

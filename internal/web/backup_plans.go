@@ -278,6 +278,55 @@ func (w *Web) backupPlanRun(wr http.ResponseWriter, r *http.Request) {
 	http.Redirect(wr, r, fmt.Sprintf("/backup-plans/%d/runs?notice=Run+started", id), http.StatusSeeOther)
 }
 
+// backupPlanRestoreTest starts a plan's restore test in the
+// background, like POST /api/backups/plans/{id}/restore-test.
+func (w *Web) backupPlanRestoreTest(wr http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(wr, "bad request", http.StatusBadRequest)
+		return
+	}
+	if !w.validateBackupCSRF(wr, r) {
+		return
+	}
+	id, err := webParseID(r)
+	if err != nil {
+		http.Error(wr, "invalid id", http.StatusBadRequest)
+		return
+	}
+	plan, err := w.db.GetBackupPlan(id)
+	if err != nil {
+		log.Printf("web: get backup plan %d: %v", id, err)
+		http.Error(wr, "failed to load backup plan", http.StatusInternalServerError)
+		return
+	}
+	if plan == nil {
+		http.Error(wr, "not found", http.StatusNotFound)
+		return
+	}
+	planName := plan.Name
+	done := func(res *models.BackupRestoreTest, err error) {
+		switch {
+		case err != nil:
+			log.Printf("backup plan %d (%s): manual restore test failed: %v", id, planName, err)
+		case res != nil:
+			log.Printf("backup plan %d (%s): manual restore test: %s, %d files", id, planName, res.Status, res.Files)
+		}
+	}
+	page := fmt.Sprintf("/backup-plans/%d/runs", id)
+	err = w.backup.StartRestoreTest(context.WithoutCancel(r.Context()), id, done)
+	switch {
+	case errors.Is(err, backup.ErrRunAlreadyRunning):
+		http.Redirect(wr, r, page+"?error="+url.QueryEscape("a restore test or backup run of this plan is already in progress"), http.StatusSeeOther)
+	case errors.Is(err, backup.ErrBackupsDisabled):
+		http.Redirect(wr, r, page+"?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+	case err != nil:
+		log.Printf("web: start restore test of plan %d: %v", id, err)
+		http.Error(wr, "failed to start restore test", http.StatusInternalServerError)
+	default:
+		http.Redirect(wr, r, page+"?notice=Restore+test+started", http.StatusSeeOther)
+	}
+}
+
 func (w *Web) backupPlanRunsPage(wr http.ResponseWriter, r *http.Request) {
 	id, err := webParseID(r)
 	if err != nil {
@@ -315,6 +364,9 @@ func (w *Web) backupPlanRunsPage(wr http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []models.BackupRun{}
 	}
+	// Read before the result, so a test finishing in between shows as
+	// running and the page reloads.
+	testRunning := w.backup.RestoreTestRunning(id)
 	restoreTest, err := w.db.LatestBackupRestoreTest(id)
 	if err != nil {
 		log.Printf("web: get restore test of plan %d: %v", id, err)
@@ -328,6 +380,7 @@ func (w *Web) backupPlanRunsPage(wr http.ResponseWriter, r *http.Request) {
 		"State":       live.State,
 		"RunningID":   runningID,
 		"RestoreTest": restoreTest,
+		"TestRunning": testRunning,
 		"Disabled":    !w.backup.Enabled(),
 		"Error":       r.URL.Query().Get("error"),
 		"Notice":      r.URL.Query().Get("notice"),

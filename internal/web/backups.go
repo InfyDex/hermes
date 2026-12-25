@@ -188,7 +188,7 @@ func (w *Web) validateBackupCSRF(wr http.ResponseWriter, r *http.Request) bool {
 func backupDestinationInputFromForm(r *http.Request) backup.DestinationInput {
 	// A missing or bad peer id stays 0 and fails validation.
 	peerID, _ := strconv.ParseInt(r.FormValue("peer_id"), 10, 64)
-	return backup.DestinationInput{
+	in := backup.DestinationInput{
 		Name:      r.FormValue("name"),
 		Type:      r.FormValue("type"),
 		Location:  r.FormValue("location"),
@@ -200,6 +200,14 @@ func backupDestinationInputFromForm(r *http.Request) backup.DestinationInput {
 		PeerID:        peerID,
 		SharePassword: r.FormValue("share_password") != "",
 	}
+	// prune_field says the form offered the checkbox, so that
+	// unchecked differs from absent (keep). Fleet repositories are
+	// append-only: the box does not apply to them.
+	if r.FormValue("prune_field") != "" && in.Type != backup.DestinationTypeFleet {
+		prune := r.FormValue("prune") != ""
+		in.Prune = &prune
+	}
+	return in
 }
 
 // backupWebError maps a backup service error onto an HTTP response.
