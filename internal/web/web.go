@@ -369,6 +369,7 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/backup-plans/{id}", w.backupPlanUpdate).Methods("POST")
 	r.HandleFunc("/backup-plans/{id}/delete", w.backupPlanDelete).Methods("POST")
 	r.HandleFunc("/backup-plans/{id}/run", w.backupPlanRun).Methods("POST")
+	r.HandleFunc("/backup-plans/{id}/restore-test", w.backupPlanRestoreTest).Methods("POST")
 	r.HandleFunc("/backup-plans/{id}/runs", w.backupPlanRunsPage).Methods("GET")
 	r.HandleFunc("/backup-runs/{id}", w.backupRunPage).Methods("GET")
 }

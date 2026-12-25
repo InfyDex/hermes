@@ -67,6 +67,14 @@ func (s *Service) StartRestoreTest(ctx context.Context, planID int64, done func(
 	return nil
 }
 
+// RestoreTestRunning reports whether a restore test of the plan is in
+// flight in this process.
+func (s *Service) RestoreTestRunning(planID int64) bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return s.testing[planID]
+}
+
 // runRestoreTest is RunRestoreTest with the plan marked as under test.
 func (s *Service) runRestoreTest(ctx context.Context, planID int64) (*models.BackupRestoreTest, error) {
 	plan, err := s.db.GetBackupPlan(planID)
