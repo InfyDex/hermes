@@ -156,8 +156,12 @@ func TestReceiveProvisionPeersAreSeparate(t *testing.T) {
 	if a.Username == b.Username || a.Password == b.Password || a.URL == b.URL {
 		t.Fatal("peers share a repository or credentials")
 	}
-	// Two peers with one secret cannot be told apart.
-	f.pair("gamma", "beta-secret")
+	// Two peers with one secret cannot be told apart. The handshake refuses
+	// that now, but older databases may already hold such records.
+	if err := f.db.UpsertPeer(&models.Peer{NodeID: "gamma", Name: "gamma",
+		Address: "http://gamma.test:4376", PeerSecret: "beta-secret"}); err != nil {
+		t.Fatal(err)
+	}
 	if rr := f.post("beta-secret", `{}`); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("ambiguous secret: status=%d", rr.Code)
 	}

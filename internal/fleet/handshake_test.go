@@ -107,8 +107,8 @@ func TestHandshakeRePair(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Holding the registered secret, the peer may move and rename.
-	p.Name, p.Address = "Renamed", "http://moved.test"
+	// Holding the registered secret, the peer may rename.
+	p.Name = "Renamed"
 	if _, err := mgr.HandleHandshake(p); err != nil {
 		t.Fatalf("same secret: %v", err)
 	}
@@ -130,5 +130,64 @@ func TestHandshakeRePair(t *testing.T) {
 	}
 	if !mgr.AuthenticatePeerSecret("new") {
 		t.Fatal("new secret not stored")
+	}
+}
+
+// The peer's secret is known to all its peers, so holding it must not be
+// enough to move the record.
+func TestPeerSecretCannotMovePeer(t *testing.T) {
+	_, mgr, _ := setupNode(t, "hub")
+	victim := models.FleetPeerPayload{NodeID: "victim", Name: "Victim", Address: "http://victim.test", PeerSecret: "victim-secret"}
+	if _, err := mgr.HandleHandshake(victim); err != nil {
+		t.Fatalf("pair victim: %v", err)
+	}
+
+	moved, renamed := victim, victim
+	moved.Address = "http://evil.test"
+	renamed.NodeID = "evil"
+	for name, attack := range map[string]models.FleetPeerPayload{"address": moved, "node id": renamed} {
+		if _, err := mgr.HandleHandshake(attack); !errors.Is(err, fleet.ErrPeerConflict) {
+			t.Errorf("%s: err = %v, want ErrPeerConflict", name, err)
+		}
+	}
+	if err := mgr.HandleHeartbeat("victim-secret", moved); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	if err := mgr.HandleHeartbeat("victim-secret", renamed); err == nil {
+		t.Error("heartbeat with another node ID accepted")
+	}
+
+	list, err := mgr.ListPeersResponse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Peers) != 1 || list.Peers[0].NodeID != "victim" || list.Peers[0].Address != victim.Address {
+		t.Fatalf("peers changed: %+v", list.Peers)
+	}
+}
+
+func TestDuplicatePeerSecretRejected(t *testing.T) {
+	_, mgr, _ := setupNode(t, "hub")
+	victim := models.FleetPeerPayload{NodeID: "victim", Name: "Victim", Address: "http://victim.test", PeerSecret: "victim-secret"}
+	if _, err := mgr.HandleHandshake(victim); err != nil {
+		t.Fatalf("pair victim: %v", err)
+	}
+
+	inbound := models.FleetPeerPayload{NodeID: "evil", Name: "Evil", Address: "http://evil.test", PeerSecret: "victim-secret"}
+	if _, err := mgr.HandleHandshake(inbound); !errors.Is(err, fleet.ErrPeerConflict) {
+		t.Errorf("inbound: err = %v, want ErrPeerConflict", err)
+	}
+
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(models.FleetNodeInfo{NodeID: "evil", Name: "Evil"})
+	}))
+	t.Cleanup(evil.Close)
+	if _, err := mgr.AddPeer("Evil", evil.URL, "victim-secret"); !errors.Is(err, fleet.ErrPeerConflict) {
+		t.Errorf("outbound: err = %v, want ErrPeerConflict", err)
+	}
+
+	list, err := mgr.ListPeersResponse()
+	if err != nil || len(list.Peers) != 1 {
+		t.Fatalf("peers = %+v, %v", list, err)
 	}
 }

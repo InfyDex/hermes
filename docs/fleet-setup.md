@@ -129,7 +129,8 @@ services:
 | Peer stays offline | Verify `HERMES_DOMAIN_URL` on both nodes; check heartbeat can reach `/api/fleet/heartbeat` |
 | Cannot add peer | Set `HERMES_DOMAIN_URL` on the node doing the add |
 | Secret leaked | Regenerate in Fleet Settings and re-pair all peers (each peer must remove this node first) |
-| Handshake returns 409 | The other node already has a peer with this node ID or URL under a different secret (regenerated secret or reinstall). Remove that peer there, then add it again |
+| Handshake returns 409 | The other node already has a peer that conflicts on node ID, URL or secret (regenerated secret, reinstall, or changed URL). Remove that peer there, then add it again |
+| Peer moved to a new URL | Heartbeats and incoming handshakes do not change a stored URL. On each other node, add the peer again with the new URL and the same secret |
 
 ## Security notes
 

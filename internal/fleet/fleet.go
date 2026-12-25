@@ -32,9 +32,10 @@ const (
 	notifyCooldown    = 60 * time.Second
 )
 
-// ErrPeerConflict is returned when pairing matches the node ID or address
-// of a registered peer without that peer's secret.
-var ErrPeerConflict = errors.New("a peer with this node ID or address is already registered with a different secret; remove it on this node, then pair again")
+// ErrPeerConflict is returned when pairing would take over a registered
+// peer: its node ID or address without its secret, its secret from another
+// record, or, on an inbound handshake, a new node ID or address for it.
+var ErrPeerConflict = errors.New("pairing conflicts with a registered peer (node ID, address or secret); remove that peer on this node, then pair again")
 
 type Manager struct {
 	db       *database.DB
@@ -240,7 +241,7 @@ func (m *Manager) AddPeer(name, address, peerSecret string) (*models.Peer, error
 	now := time.Now().UTC()
 	peer.LastSeenAt = &now
 	// The node ID comes from the remote, which may claim another peer's.
-	if err := m.registerPeer(peer); err != nil {
+	if err := m.registerPeer(peer, true); err != nil {
 		if errors.Is(err, ErrPeerConflict) {
 			return nil, err
 		}
@@ -298,7 +299,7 @@ func (m *Manager) HandleHandshake(payload models.FleetPeerPayload) (models.Fleet
 		Status:     models.PeerStatusOnline,
 		LastSeenAt: &now,
 	}
-	if err := m.registerPeer(peer); err != nil {
+	if err := m.registerPeer(peer, false); err != nil {
 		return models.FleetNodeInfo{}, err
 	}
 
@@ -308,10 +309,12 @@ func (m *Manager) HandleHandshake(payload models.FleetPeerPayload) (models.Fleet
 // registerPeer saves a peer from either side of a handshake. Every paired
 // peer knows this node's secret, so an inbound handshake does not say who
 // is calling, and an outbound one only has the remote's word for its node
-// ID: an existing record is only replaced along with the secret it is
-// registered with. UpsertPeer matches on node ID and on address, so both
-// are checked.
-func (m *Manager) registerPeer(peer *models.Peer) error {
+// ID. A record is only replaced along with the secret it is registered
+// with, and no two records may hold one secret. That secret is also known
+// to the peer's other peers, so only adminURL, set when this node's admin
+// typed the address, may change a record's node ID or address. UpsertPeer
+// matches on node ID and on address, so both are checked.
+func (m *Manager) registerPeer(peer *models.Peer, adminURL bool) error {
 	// Held across check and save so concurrent handshakes cannot both pass.
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -321,8 +324,11 @@ func (m *Manager) registerPeer(peer *models.Peer) error {
 		return err
 	}
 	for _, p := range peers {
-		if (p.NodeID == peer.NodeID || p.Address == peer.Address) && !auth.SafeSecretEqual(p.PeerSecret, peer.PeerSecret) {
-			log.Printf("fleet: rejected pairing claiming the identity of peer %d", p.ID)
+		sameID, sameAddr := p.NodeID == peer.NodeID, p.Address == peer.Address
+		known := sameID || sameAddr
+		moved := known && !adminURL && !(sameID && sameAddr)
+		if known != auth.SafeSecretEqual(p.PeerSecret, peer.PeerSecret) || moved {
+			log.Printf("fleet: rejected pairing that conflicts with peer %d", p.ID)
 			return ErrPeerConflict
 		}
 	}
@@ -360,11 +366,9 @@ func (m *Manager) HandleHeartbeat(token string, payload models.FleetPeerPayload)
 	if payload.Name != "" {
 		current.Name = strings.TrimSpace(payload.Name)
 	}
-	if addr := NormalizeAddress(payload.Address); addr != "" {
-		if err := validatePeerCallbackURL(addr); err == nil {
-			current.Address = addr
-		}
-	}
+	// payload.Address is ignored: the secret that authenticates a heartbeat
+	// is also known to the peer's other peers, so it must not move the URL
+	// this node sends its own secret to.
 	current.Status = models.PeerStatusOnline
 	current.LastSeenAt = &now
 	if err := m.db.UpsertPeer(current); err != nil {
