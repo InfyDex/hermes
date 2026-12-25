@@ -50,13 +50,14 @@
     {{ else }}
     <table>
         <thead>
-            <tr><th>Peer</th><th>Used / quota</th><th>Last snapshot</th><th>Last check</th><th>Last ok</th><th>Last prune</th><th>Password shared</th></tr>
+            <tr><th>Peer</th><th>Activity</th><th>Used / quota</th><th>Last snapshot</th><th>Last check</th><th>Last ok</th><th>Last prune</th><th>Password shared</th></tr>
         </thead>
         <tbody>
         {{ range .Peers }}
-            <tr>
+            <tr data-repo="{{ .ID }}">
                 <td>{{ .Name }}</td>
-                <td>{{ if .UsageKnown }}{{ formatBytes .UsedBytes }}{{ else }}unknown{{ end }} / {{ if .QuotaBytes }}{{ formatBytes .QuotaBytes }}{{ else }}no limit{{ end }}</td>
+                <td data-field="activity">{{ .Activity.Text }}</td>
+                <td><span data-field="used">{{ if .UsageKnown }}{{ formatBytes .UsedBytes }}{{ else }}unknown{{ end }}</span> / {{ if .QuotaBytes }}{{ formatBytes .QuotaBytes }}{{ else }}no limit{{ end }}</td>
                 <td>{{ if not .UsageKnown }}unknown{{ else if .LastSnapshot }}{{ .LastSnapshot }}{{ else }}-{{ end }}</td>
                 <td>
                     {{ with .Check }}
@@ -75,6 +76,19 @@
         {{ end }}
         </tbody>
     </table>
+    <p style="color:#8b949e;font-size:13px;margin:12px 0 0">Activity refreshes every 15 seconds; sizes are measured every few minutes. An interrupted upload may show as in progress for up to 30 minutes.</p>
+    <script>
+    setInterval(function () {
+        fetch('/receive/progress').then(function (r) { return r.json(); }).then(function (repos) {
+            repos.forEach(function (repo) {
+                var row = document.querySelector('tr[data-repo="' + repo.id + '"]');
+                if (!row) return;
+                row.querySelector('[data-field="activity"]').textContent = repo.activity;
+                row.querySelector('[data-field="used"]').textContent = repo.used;
+            });
+        }).catch(function () {});
+    }, 15000);
+    </script>
     {{ end }}
 </div>
 

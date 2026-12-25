@@ -33,21 +33,23 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 type Web struct {
-	db         *database.DB
-	scheduler  *scheduler.Scheduler
-	executor   *executor.Executor
-	fleet      *fleet.Manager
-	backup     *backup.Service
-	monitors   *monitor.Service
-	receive    *ReceiveInfo
-	templates  map[string]*template.Template
-	loginTmpl  *template.Template
-	session    *auth.SessionStore
-	limiter    *auth.LoginRateLimiter
-	authCfg    *config.AuthConfig
-	serverCfg  config.ServerConfig
-	trustProxy bool
-	scriptsDir string
+	db        *database.DB
+	scheduler *scheduler.Scheduler
+	executor  *executor.Executor
+	fleet     *fleet.Manager
+	backup    *backup.Service
+	monitors  *monitor.Service
+	receive   *ReceiveInfo
+	// receiveUsage is set together with receive.
+	receiveUsage *usageCache
+	templates    map[string]*template.Template
+	loginTmpl    *template.Template
+	session      *auth.SessionStore
+	limiter      *auth.LoginRateLimiter
+	authCfg      *config.AuthConfig
+	serverCfg    config.ServerConfig
+	trustProxy   bool
+	scriptsDir   string
 }
 
 func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, fleetMgr *fleet.Manager, session *auth.SessionStore, limiter *auth.LoginRateLimiter, authCfg *config.AuthConfig, serverCfg config.ServerConfig, trustProxy bool, scriptsDir string, backupSvc *backup.Service) *Web {
@@ -67,6 +69,20 @@ func New(db *database.DB, sched *scheduler.Scheduler, exec *executor.Executor, f
 	}
 	w.loadTemplates()
 	return w
+}
+
+// formatBytes formats a size with binary units.
+func formatBytes(b int64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := int64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
 func (w *Web) loadTemplates() {
@@ -151,18 +167,7 @@ func (w *Web) loadTemplates() {
 			}
 			return false
 		},
-		"formatBytes": func(b int64) string {
-			const unit = 1024
-			if b < unit {
-				return fmt.Sprintf("%d B", b)
-			}
-			div, exp := int64(unit), 0
-			for n := b / unit; n >= unit; n /= unit {
-				div *= unit
-				exp++
-			}
-			return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
-		},
+		"formatBytes": formatBytes,
 	}
 
 	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore", "monitors", "receive"}
@@ -340,6 +345,7 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/monitors/{check}/run", w.monitorRun).Methods("POST")
 
 	r.HandleFunc("/receive", w.receivePage).Methods("GET")
+	r.HandleFunc("/receive/progress", w.receiveProgress).Methods("GET")
 	r.HandleFunc("/receive/settings", w.receiveSettings).Methods("POST")
 	r.HandleFunc("/receive/repos/{id}", w.receiveLimits).Methods("POST")
 

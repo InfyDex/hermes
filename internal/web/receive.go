@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/database"
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
@@ -29,10 +28,23 @@ type ReceiveInfo struct {
 	// RepoDir locates a repository on disk; see
 	// backup.ReceiveServer.RepoDir.
 	RepoDir func(*models.ReceiveRepo) string
+	// Checking, if set, reports that this node's own check or prune is
+	// working on the repository, which locks it like an upload does.
+	Checking func(*models.ReceiveRepo) bool
+	// UsageTTL is how long a measured size is reused; zero means
+	// defaultUsageTTL.
+	UsageTTL time.Duration
 }
 
 // SetReceive enables the receive page. Without it the page answers 404.
-func (w *Web) SetReceive(info ReceiveInfo) { w.receive = &info }
+func (w *Web) SetReceive(info ReceiveInfo) {
+	w.receive = &info
+	ttl := info.UsageTTL
+	if ttl == 0 {
+		ttl = defaultUsageTTL
+	}
+	w.receiveUsage = &usageCache{ttl: ttl, entries: map[string]*usageEntry{}}
+}
 
 // receivePeer is one peer's row. It deliberately carries no field of
 // the repository that holds a password or a fingerprint.
@@ -48,6 +60,7 @@ type receivePeer struct {
 	Retention          models.BackupRetention
 	Check              *models.ReceiveCheck
 	LastOK, LastPruned string
+	Activity           receiveActivity
 }
 
 func (w *Web) receivePage(wr http.ResponseWriter, r *http.Request) {
@@ -100,11 +113,14 @@ func (w *Web) receivePeers() ([]receivePeer, error) {
 			p.Name = peer.Name
 		}
 		if w.receive.RepoDir != nil {
-			used, last, err := backup.RepoUsage(w.receive.RepoDir(&repo))
+			dir := w.receive.RepoDir(&repo)
+			p.Activity = w.receiveActivity(&repo, dir)
+			used, last, err := w.receiveUsage.get(dir)
 			if err != nil {
 				log.Printf("web: usage of receive repository %q: %v", repo.Username, err)
 			} else {
 				p.UsedBytes, p.UsageKnown, p.LastSnapshot = used, true, formatOptionalTime(last)
+				p.Activity.Growth = w.receiveUsage.growth(dir, p.Activity.Uploading)
 			}
 		}
 		if p.Check, err = w.db.GetReceiveCheck(repo.ID); err != nil {
