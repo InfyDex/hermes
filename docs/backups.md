@@ -116,7 +116,11 @@ Every backup is tagged `hermes-plan-<plan id>-<plan creation time>`, and retenti
 | `lost+found` | `lost+found` |
 | `node_modules` | `node_modules` |
 | `thumbnails` | `.thumbnails` / `Thumbnails` directories |
-| `tmp` | `/tmp`, `/var/tmp`, `tmp/` |
+| `tmp` | `/tmp/*`, `/var/tmp/*` |
+
+The `tmp` preset covers only the top-level `/tmp` and `/var/tmp`. Other directories named `tmp` (such as `/srv/app/tmp`) are backed up; earlier versions skipped them. To keep skipping them, add the custom exclude `*/tmp/*`.
+
+Neither presets nor custom excludes apply to the pre-step dumps: Hermes re-includes the plan's staging directory, wherever it is.
 
 ### Pre-steps
 

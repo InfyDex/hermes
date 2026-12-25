@@ -245,7 +245,7 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runI
 		return BackupStats{}, "", err
 	}
 
-	args := buildBackupArgs(SourcesWithStaging(sources, stagingDir), excludes,
+	args := buildBackupArgs(SourcesWithStaging(sources, stagingDir), includeStaging(excludes, stagingDir),
 		plan.BandwidthUpKbps, plan.BandwidthDownKbps)
 	args = slices.Insert(args, 1, "--host", snapshotHost, "--tag", planTag(plan))
 	if repo.Type == DestinationTypeFleet {
