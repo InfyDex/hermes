@@ -1,0 +1,68 @@
+{{ define "backup_progress_script" }}
+<script>
+(function () {
+    var busy = false;
+    // File paths are untrusted: everything is set through textContent.
+    function line(box, text) {
+        var el = document.createElement('div');
+        el.textContent = text;
+        el.style.cssText = 'color:#8b949e;font-size:12px;overflow-wrap:anywhere';
+        box.appendChild(el);
+    }
+    function draw(box, run) {
+        box.textContent = '';
+        if (!run) return;
+        var bar = document.createElement('progress');
+        bar.max = 100;
+        bar.style.width = '180px';
+        // Without a value the bar shows as indeterminate.
+        if (run.percent !== null) bar.value = run.percent;
+        box.appendChild(bar);
+        var parts = [run.label];
+        if (run.percent !== null) parts.push(Math.floor(run.percent) + '%');
+        if (run.copying) parts.push(run.eta ? 'ETA ' + run.eta : 'ETA unknown');
+        if (run.speed) parts.push(run.speed);
+        line(box, parts.join(' · '));
+        run.files.forEach(function (file) { line(box, file); });
+    }
+    function get(url) {
+        return fetch(url, {cache: 'no-store'}).then(function (r) {
+            // A redirect means the session ended.
+            if (!r.ok || r.redirected) throw new Error('request failed');
+            return r;
+        });
+    }
+    function find(plan) {
+        return document.querySelector('[data-plan="' + plan + '"]');
+    }
+    // A run started or finished: replace the table, not the page.
+    function refresh() {
+        return get(location.pathname)
+            .then(function (r) { return r.text(); })
+            .then(function (html) {
+                var next = new DOMParser().parseFromString(html, 'text/html').getElementById('live');
+                if (next) document.getElementById('live').replaceWith(next);
+            });
+    }
+    function poll() {
+        if (busy) return;
+        busy = true;
+        get('/backup-plans/progress').then(function (r) { return r.json(); }).then(function (plans) {
+            var changed = plans.some(function (p) {
+                var el = find(p.plan_id);
+                return el && el.dataset.state !== p.state;
+            });
+            return (changed ? refresh() : Promise.resolve()).then(function () {
+                plans.forEach(function (p) {
+                    var el = find(p.plan_id);
+                    var box = el && el.querySelector('[data-progress]');
+                    if (box) draw(box, p.run);
+                });
+            });
+        }).catch(function () {}).then(function () { busy = false; });
+    }
+    poll();
+    setInterval(poll, 3000);
+})();
+</script>
+{{ end }}

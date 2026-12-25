@@ -172,7 +172,7 @@ func (w *Web) loadTemplates() {
 
 	pages := []string{"dashboard", "job_form", "job_detail", "logs", "fleet", "backups", "backup_plans", "backup_plan_form", "backup_plan_runs", "backup_restore", "monitors", "receive"}
 	for _, page := range pages {
-		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
+		t, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/layout.html", "templates/backup_progress.html", "templates/"+page+".html")
 		if err != nil {
 			log.Fatalf("Failed to parse template %s: %v", page, err)
 		}
@@ -362,6 +362,7 @@ func (w *Web) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/backups/{id}/snapshots/{snap}/download", w.backupDownload).Methods("GET")
 
 	r.HandleFunc("/backup-plans", w.backupPlansPage).Methods("GET")
+	r.HandleFunc("/backup-plans/progress", w.backupProgress).Methods("GET")
 	r.HandleFunc("/backup-plans", w.backupPlanCreate).Methods("POST")
 	r.HandleFunc("/backup-plans/new", w.backupPlanNewPage).Methods("GET")
 	r.HandleFunc("/backup-plans/{id}/edit", w.backupPlanEditPage).Methods("GET")
