@@ -49,6 +49,9 @@ type Manager struct {
 	lastOfflineNotify map[int64]time.Time
 	lastOnlineNotify  map[int64]time.Time
 	stopCh            chan struct{}
+
+	pairMu  sync.Mutex
+	pairing map[int64]pairDirection // pair-key offers in progress, by peer ID
 }
 
 func New(db *database.DB, notif *notifier.Notifier, server config.ServerConfig, fleet config.FleetConfig) (*Manager, error) {
@@ -67,6 +70,7 @@ func New(db *database.DB, notif *notifier.Notifier, server config.ServerConfig, 
 		lastOfflineNotify: make(map[int64]time.Time),
 		lastOnlineNotify:  make(map[int64]time.Time),
 		stopCh:            make(chan struct{}),
+		pairing:           make(map[int64]pairDirection),
 	}
 	if err := m.ensureNodeSettings(); err != nil {
 		return nil, err
