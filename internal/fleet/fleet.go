@@ -38,6 +38,9 @@ const (
 // new node ID or address for it.
 var ErrPeerConflict = errors.New("pairing conflicts with a registered peer (node ID, address or secret); remove that peer on this node (on both nodes if the pairing is secured), then pair again")
 
+// ErrPeerNotSecured refuses backups between peers without a pair key.
+var ErrPeerNotSecured = errors.New("upgrade peer and secure pairing")
+
 type Manager struct {
 	db       *database.DB
 	notifier *notifier.Notifier
@@ -395,9 +398,11 @@ func (m *Manager) AuthenticatePeerSecret(token string) bool {
 	return err == nil && peer != nil
 }
 
-// PeerByToken returns the peer that the bearer token identifies, or nil
-// when no peer, or more than one, holds that secret. Use it where the
-// caller's identity matters and not just membership.
+// PeerByToken returns the peer whose pair key, current or pending, is
+// token, or nil when no peer, or more than one, holds it. Use it where
+// the caller's identity matters and not just membership: a node secret is
+// known to all of a node's peers, so it never identifies one. The node
+// secret of a peer that is not secured yields ErrPeerNotSecured.
 func (m *Manager) PeerByToken(token string) (*models.Peer, error) {
 	if token == "" {
 		return nil, nil
@@ -407,13 +412,23 @@ func (m *Manager) PeerByToken(token string) (*models.Peer, error) {
 		return nil, err
 	}
 	var matched []models.Peer
+	legacy := false
 	for _, p := range peers {
-		if auth.SafeSecretEqual(token, p.PeerSecret) {
+		switch {
+		case p.PairKey != "" && auth.SafeSecretEqual(token, p.PairKey),
+			p.PairKeyPending != "" && auth.SafeSecretEqual(token, p.PairKeyPending):
 			matched = append(matched, p)
+		case p.PairKey == "" && auth.SafeSecretEqual(token, p.PeerSecret):
+			legacy = true
 		}
 	}
-	if len(matched) != 1 {
+	switch {
+	case len(matched) == 0 && legacy:
+		return nil, ErrPeerNotSecured
+	case len(matched) != 1:
 		return nil, nil
+	case matched[0].PairKey != token:
+		return m.promotePending(matched[0].ID, token)
 	}
 	return &matched[0], nil
 }

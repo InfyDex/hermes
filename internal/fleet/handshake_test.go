@@ -53,8 +53,8 @@ func TestHandshakeCannotTakeOverRegisteredPeer(t *testing.T) {
 	if len(list.Peers) != 1 || list.Peers[0].Name != "Victim" || list.Peers[0].Address != "http://victim.test" {
 		t.Fatalf("peers changed: %+v", list.Peers)
 	}
-	if peer, err := mgr.PeerByToken("victim-secret"); err != nil || peer == nil || peer.NodeID != "victim" {
-		t.Fatalf("victim secret = %+v, %v", peer, err)
+	if !mgr.AuthenticatePeerSecret("victim-secret") {
+		t.Fatal("victim secret no longer accepted")
 	}
 	if mgr.AuthenticatePeerSecret("evil-secret") {
 		t.Fatal("attacker secret was stored")

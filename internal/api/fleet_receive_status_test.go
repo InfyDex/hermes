@@ -43,7 +43,7 @@ func statusFixture(t *testing.T) *receiveFixture {
 	f := newReceiveFixture(t)
 	root := t.TempDir()
 	f.prov.RepoDir = (backup.NewReceiveServer(f.db, nil, backup.ReceiveConfig{DataDir: root})).RepoDir
-	f.grant("alpha-secret", `{}`)
+	f.grant("alpha-key", `{}`)
 	repo := f.repos()[0]
 	snapshots := filepath.Join(f.prov.RepoDir(&repo), "snapshots")
 	if err := os.MkdirAll(snapshots, 0o700); err != nil {
@@ -74,7 +74,7 @@ func statusFixture(t *testing.T) *receiveFixture {
 
 func TestReceiveStatusOK(t *testing.T) {
 	f := statusFixture(t)
-	rr, s := f.status("alpha-secret")
+	rr, s := f.status("alpha-key")
 	written := time.Date(2026, 3, 1, 4, 0, 0, 0, time.UTC)
 	if rr.Code != http.StatusOK || !s.Provisioned || s.QuotaBytes != 1000 || s.UsedBytes != 30 ||
 		!s.LastSnapshotAt.Equal(written) || s.Check == nil || s.Check.Status != models.ReceiveCheckFailed ||
@@ -88,12 +88,12 @@ func TestReceiveStatusOK(t *testing.T) {
 
 func TestReceiveStatusOtherPeer(t *testing.T) {
 	f := statusFixture(t)
-	rr, s := f.status("beta-secret")
+	rr, s := f.status("beta-key")
 	if rr.Code != http.StatusOK || s != (backup.ReceiveStatus{}) {
 		t.Fatalf("beta without repository: status=%d body=%s", rr.Code, rr.Body.String())
 	}
-	f.grant("beta-secret", `{}`)
-	if _, s = f.status("beta-secret"); !s.Provisioned || s.UsedBytes != 0 || s.QuotaBytes != 0 ||
+	f.grant("beta-key", `{}`)
+	if _, s = f.status("beta-key"); !s.Provisioned || s.UsedBytes != 0 || s.QuotaBytes != 0 ||
 		!s.LastSnapshotAt.IsZero() || s.Check != nil {
 		t.Fatalf("beta sees %+v", s)
 	}
@@ -106,7 +106,7 @@ func TestReceiveStatusOtherPeer(t *testing.T) {
 		Address: "http://alpha.test:4376", PeerSecret: "attacker-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	if rr, _ := f.status("attacker-secret"); rr.Code != http.StatusConflict {
+	if rr, _ := f.status("alpha-key"); rr.Code != http.StatusConflict {
 		t.Fatalf("changed secret: status=%d", rr.Code)
 	}
 }
@@ -116,19 +116,19 @@ func TestReceiveStatusOffOrBroken(t *testing.T) {
 	if err := f.db.SetReceiveEnabled(false); err != nil {
 		t.Fatal(err)
 	}
-	if rr, _ := f.status("alpha-secret"); rr.Code != http.StatusForbidden {
+	if rr, _ := f.status("alpha-key"); rr.Code != http.StatusForbidden {
 		t.Errorf("receiving off: status=%d", rr.Code)
 	}
 	if err := f.db.SetReceiveEnabled(true); err != nil {
 		t.Fatal(err)
 	}
 	f.prov.RepoDir = nil
-	if rr, _ := f.status("alpha-secret"); rr.Code != http.StatusServiceUnavailable {
+	if rr, _ := f.status("alpha-key"); rr.Code != http.StatusServiceUnavailable {
 		t.Errorf("no directory: status=%d", rr.Code)
 	}
 	// A path that cannot be read is an error, not an empty repository.
 	f.prov.RepoDir = func(*models.ReceiveRepo) string { return "/\x00/a/b" }
-	if rr, _ := f.status("alpha-secret"); rr.Code != http.StatusInternalServerError {
+	if rr, _ := f.status("alpha-key"); rr.Code != http.StatusInternalServerError {
 		t.Errorf("unreadable: status=%d", rr.Code)
 	}
 }

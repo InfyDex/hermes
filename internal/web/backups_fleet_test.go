@@ -35,6 +35,9 @@ func TestBackupWebFleetDestination(t *testing.T) {
 	if err := db.UpsertPeer(peer); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.SetPeerPairKey(peer.ID, "pair-key"); err != nil {
+		t.Fatal(err)
+	}
 	svc := backup.NewService(db, sealer, backup.Restic{})
 	svc.Fleet = manager
 	w := web.New(db, nil, nil, manager, store, auth.NewLoginRateLimiter(), testutil.TestAuthConfig(),

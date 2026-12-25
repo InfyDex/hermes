@@ -3,6 +3,7 @@ package fleet_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +29,7 @@ func TestProvisionReceiveRepo(t *testing.T) {
 	status, reply := http.StatusOK, `{"url":"http://p/u/main","username":"u","password":"pw"}`
 	var body string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/fleet/backup/repo" || r.Header.Get("Authorization") != "Bearer "+secret {
+		if r.URL.Path != "/api/fleet/backup/repo" || r.Header.Get("Authorization") != "Bearer pair-key" {
 			t.Errorf("request %s %q", r.URL.Path, r.Header.Get("Authorization"))
 		}
 		data, _ := io.ReadAll(r.Body)
@@ -39,6 +40,9 @@ func TestProvisionReceiveRepo(t *testing.T) {
 	defer srv.Close()
 	peer := &models.Peer{NodeID: "b", Name: "Bee", Address: srv.URL, PeerSecret: "remote"}
 	if err := db.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetPeerPairKey(peer.ID, "pair-key"); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -64,6 +68,7 @@ func TestProvisionReceiveRepo(t *testing.T) {
 	reply = `{"error":"echo repo-secret"}`
 	for code, want := range map[int]string{
 		401: "pair it again",
+		412: "upgrade peer and secure pairing",
 		403: "turned off",
 		409: "secret changed",
 		503: "not configured",
@@ -87,7 +92,7 @@ func TestProvisionReceiveRepo(t *testing.T) {
 	srv.Close()
 	_, err = m.ProvisionReceiveRepo(ctx, peer.ID, &pw)
 	if err == nil || !strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), pw) ||
-		strings.Contains(err.Error(), secret) {
+		strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "pair-key") {
 		t.Fatalf("unreachable: %v", err)
 	}
 	if _, err := m.ProvisionReceiveRepo(ctx, 999, nil); err == nil {
@@ -108,7 +113,7 @@ func TestReceiveStatus(t *testing.T) {
 	status, reply := http.StatusOK, `{"provisioned":true,"used_bytes":7,"check":{"status":"ok"}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/fleet/backup/status" ||
-			r.Header.Get("Authorization") != "Bearer "+secret {
+			r.Header.Get("Authorization") != "Bearer pair-key" {
 			t.Errorf("request %s %s %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
 		}
 		w.WriteHeader(status)
@@ -117,6 +122,9 @@ func TestReceiveStatus(t *testing.T) {
 	defer srv.Close()
 	peer := &models.Peer{NodeID: "b", Name: "Bee", Address: srv.URL, PeerSecret: "remote"}
 	if err := db.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetPeerPairKey(peer.ID, "pair-key"); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -135,7 +143,31 @@ func TestReceiveStatus(t *testing.T) {
 	}
 	srv.Close()
 	if _, err := m.ReceiveStatus(ctx, peer.ID); err == nil || !strings.Contains(err.Error(), "unreachable") ||
-		strings.Contains(err.Error(), secret) {
+		strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "pair-key") {
 		t.Fatalf("unreachable: %v", err)
+	}
+}
+
+func TestReceiveClientRefusesUnsecuredPeer(t *testing.T) {
+	db := testutil.TestDB(t)
+	m, err := fleet.New(db, nil, config.ServerConfig{}, config.FleetConfig{NodeID: "sender"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("an unsecured peer was contacted")
+	}))
+	defer srv.Close()
+	peer := &models.Peer{NodeID: "b", Name: "Bee", Address: srv.URL, PeerSecret: "remote"}
+	if err := db.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, provisionErr := m.ProvisionReceiveRepo(ctx, peer.ID, nil)
+	_, statusErr := m.ReceiveStatus(ctx, peer.ID)
+	for _, err := range []error{provisionErr, statusErr} {
+		if !errors.Is(err, fleet.ErrPeerNotSecured) || !strings.Contains(err.Error(), "upgrade peer and secure pairing") {
+			t.Errorf("error = %v", err)
+		}
 	}
 }

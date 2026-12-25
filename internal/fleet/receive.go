@@ -52,7 +52,7 @@ func (m *Manager) ReceiveStatus(ctx context.Context, peerID int64) (*backup.Rece
 var _ backup.FleetStatusReader = (*Manager)(nil)
 
 // callReceiver sends a request to the peer's receive API, authenticated
-// with this node's secret, and decodes the reply into out. payload, if
+// with the pair key, never the node secret, and decodes the reply into out. payload, if
 // not nil, builds the request body.
 func (m *Manager) callReceiver(ctx context.Context, peerID int64, method, path string,
 	payload func(nodeID string) interface{}, out interface{}) error {
@@ -62,6 +62,9 @@ func (m *Manager) callReceiver(ctx context.Context, peerID int64, method, path s
 	}
 	if peer == nil {
 		return errors.New("unknown peer")
+	}
+	if peer.PairKey == "" {
+		return fmt.Errorf("peer %q: %w", peer.Name, ErrPeerNotSecured)
 	}
 	local, err := m.LocalSettings()
 	if err != nil {
@@ -83,7 +86,7 @@ func (m *Manager) callReceiver(ctx context.Context, peerID int64, method, path s
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Authorization", "Bearer "+local.PeerSecret)
+	req.Header.Set("Authorization", "Bearer "+peer.PairKey)
 
 	resp, err := m.client.Do(req)
 	if err != nil {
@@ -104,6 +107,8 @@ func (m *Manager) callReceiver(ctx context.Context, peerID int64, method, path s
 		return fmt.Errorf("peer %q refused: receiving backups is turned off there", peer.Name)
 	case http.StatusConflict:
 		return fmt.Errorf("peer %q: %w", peer.Name, backup.ErrPeerSecretChanged)
+	case http.StatusPreconditionFailed:
+		return fmt.Errorf("peer %q: %w", peer.Name, ErrPeerNotSecured)
 	case http.StatusServiceUnavailable:
 		return fmt.Errorf("peer %q: %w", peer.Name, backup.ErrReceiveUnavailable)
 	default:
