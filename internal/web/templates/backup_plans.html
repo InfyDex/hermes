@@ -25,7 +25,7 @@
 </div>
 {{ end }}
 
-<div class="card">
+<div class="card" id="live">
     <div class="card-header">
         <h3 style="color:#f0f6fc;font-size:16px;margin:0">Plans</h3>
     </div>
@@ -40,7 +40,7 @@
         </thead>
         <tbody>
         {{ range .Plans }}
-            <tr>
+            <tr data-plan="{{ .ID }}" data-state="{{ .State }}">
                 <td>
                     <a href="/backup-plans/{{ .ID }}/runs">{{ .Name }}</a>
                     {{ if .Enabled }}<span class="badge badge-enabled">enabled</span>{{ else }}<span class="badge badge-disabled">disabled</span>{{ end }}
@@ -60,6 +60,7 @@
                     {{ else }}
                         <span style="color:#8b949e;font-size:13px">never run</span>
                     {{ end }}
+                    <div data-progress></div>
                 </td>
                 <td>
                     {{ if .NextRun }}<span style="font-size:13px">{{ formatTime .NextRun }}</span>{{ else }}<span style="color:#8b949e;font-size:13px">-</span>{{ end }}
@@ -86,4 +87,5 @@
     </table>
     {{ end }}
 </div>
+{{ template "backup_progress_script" }}
 {{ end }}
