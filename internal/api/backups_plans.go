@@ -22,12 +22,28 @@ import (
 // GET /backups/runs/{id} returns: the last this many bytes.
 const maxBackupRunLogTailBytes = 64 << 10
 
-// backupRunResponse is the JSON view of a backup run: the run record
-// itself plus a bounded tail of its log file.
-type backupRunResponse struct {
+// backupRunView is the JSON view of a backup run: the run record
+// itself plus, while it is running, its progress.
+type backupRunView struct {
 	models.BackupRun
+	Progress *backup.Progress `json:"progress,omitempty"`
+}
+
+// backupRunResponse is backupRunView plus a bounded tail of the run's
+// log file.
+type backupRunResponse struct {
+	backupRunView
 	LogTail      string `json:"log_tail"`
 	LogTruncated bool   `json:"log_truncated"`
+}
+
+// runningBackupResponse is one entry of GET /backups/running.
+type runningBackupResponse struct {
+	RunID     int64            `json:"run_id"`
+	PlanID    int64            `json:"plan_id"`
+	PlanName  string           `json:"plan_name"`
+	StartedAt time.Time        `json:"started_at"`
+	Progress  *backup.Progress `json:"progress,omitempty"`
 }
 
 // RegisterBackupPlanRoutes mounts the backup plan, run and preset
@@ -47,6 +63,7 @@ func RegisterBackupPlanRoutes(r *mux.Router, db *database.DB, svc *backup.Servic
 	r.HandleFunc("/backups/plans/{id}/run", h.runPlan).Methods("POST")
 	r.HandleFunc("/backups/plans/{id}/runs", h.listRuns).Methods("GET")
 	r.HandleFunc("/backups/runs/{id}", h.getRun).Methods("GET")
+	r.HandleFunc("/backups/running", h.listRunning).Methods("GET")
 	r.HandleFunc("/backups/plans/{id}/restore-test", h.getRestoreTest).Methods("GET")
 }
 
@@ -250,10 +267,57 @@ func (h *backupPlanHandlers) listRuns(w http.ResponseWriter, r *http.Request) {
 		backupPlanJSONError(w, err)
 		return
 	}
-	if runs == nil {
-		runs = []models.BackupRun{}
+	views := make([]backupRunView, 0, len(runs))
+	for _, run := range runs {
+		views = append(views, h.runView(run))
 	}
-	jsonResponse(w, runs, http.StatusOK)
+	jsonResponse(w, views, http.StatusOK)
+}
+
+// runView adds the progress of a running run. Progress is extra
+// information: failing to read it is logged and leaves it out.
+func (h *backupPlanHandlers) runView(run models.BackupRun) backupRunView {
+	view := backupRunView{BackupRun: run}
+	if run.Status != models.BackupRunStatusRunning {
+		return view
+	}
+	progress, ok, err := h.svc.RunProgress(run.ID)
+	if err != nil {
+		log.Printf("backup plans api: progress of run %d: %v", run.ID, err)
+	}
+	if ok {
+		view.Progress = &progress
+	}
+	return view
+}
+
+// listRunning returns every running run with its plan and progress.
+func (h *backupPlanHandlers) listRunning(w http.ResponseWriter, r *http.Request) {
+	runs, err := h.db.ListRunningBackupRuns()
+	if err != nil {
+		backupPlanJSONError(w, err)
+		return
+	}
+	out := make([]runningBackupResponse, 0, len(runs))
+	for _, run := range runs {
+		plan, err := h.db.GetBackupPlan(run.PlanID)
+		if err != nil {
+			backupPlanJSONError(w, err)
+			return
+		}
+		entry := runningBackupResponse{
+			RunID:     run.ID,
+			PlanID:    run.PlanID,
+			StartedAt: run.StartedAt,
+			Progress:  h.runView(run).Progress,
+		}
+		// The plan may have been deleted while its run was going.
+		if plan != nil {
+			entry.PlanName = plan.Name
+		}
+		out = append(out, entry)
+	}
+	jsonResponse(w, out, http.StatusOK)
 }
 
 func (h *backupPlanHandlers) getRun(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +336,7 @@ func (h *backupPlanHandlers) getRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tail, truncated := readBackupLogTail(run.LogPath, maxBackupRunLogTailBytes)
-	jsonResponse(w, backupRunResponse{BackupRun: *run, LogTail: tail, LogTruncated: truncated}, http.StatusOK)
+	jsonResponse(w, backupRunResponse{backupRunView: h.runView(*run), LogTail: tail, LogTruncated: truncated}, http.StatusOK)
 }
 
 // listPresets returns the built-in exclude presets and the restic

@@ -139,6 +139,30 @@ Every plan execution writes a run record (`running` → `ok`, `failed` or `skipp
 
 A run has no time limit: a first backup of a large source may take days. Pre-steps, `restic backup` and retention run until they finish, so a hung pre-step command keeps its plan busy until Hermes restarts. Progress (phase, step, counters) is saved to the run record about every 30 seconds and on each phase change. A run cut off by a restart is marked failed at startup.
 
+### Live progress
+
+While a run is `running`, `GET /api/backups/runs/{id}` and `GET /api/backups/plans/{id}/runs` include a `progress` object. `GET /api/backups/running` returns all running runs as a list of `run_id`, `plan_id`, `plan_name`, `started_at` and `progress` (`[]` when nothing is running). Finished runs have no `progress`, and it can be briefly absent just after a run starts.
+
+```json
+{
+  "run_id": 12, "plan_id": 1,
+  "phase": "backup", "step": "",
+  "percent": 42.5,
+  "bytes_done": 425000000, "bytes_total": 1000000000,
+  "files_done": 120, "files_total": 300,
+  "speed_bytes_per_sec": 5200000,
+  "eta_seconds": 110,
+  "current_files": ["/srv/data/big.iso"],
+  "started_at": "2026-01-15T02:00:00Z",
+  "updated_at": "2026-01-15T02:01:20Z"
+}
+```
+
+- `phase` is `pre-steps`, `backup` or `retention`; `step` is a label such as `dumping postgres`, and may be empty.
+- `percent` (0-100) can go down early in a run, while restic is still scanning the sources.
+- `speed_bytes_per_sec` is `0` and `eta_seconds` is `null` when unknown.
+- If there is no live state for a run, the last saved snapshot is returned; it has an empty `current_files` and may be about 30 seconds old.
+
 ### Staging and cache directories
 
 - `HERMES_BACKUP_STAGING_DIR` — base directory for the per-run staging directories that hold pre-step dumps (default: a `backup-staging` subdirectory of the data directory). A run's staging directory is removed whatever the outcome; leftovers from a crash are swept at startup.
@@ -168,6 +192,7 @@ All endpoints are under `/api` and require HTTP Basic Auth:
 | POST | `/api/backups/plans/{id}/run` | Run now in the background (`202`); ignores the daily window. |
 | GET | `/api/backups/plans/{id}/runs` | The plan's run history (`?limit=`, default 50, max 200). |
 | GET | `/api/backups/runs/{id}` | One run with the last 64 KiB of its log. |
+| GET | `/api/backups/running` | All running runs with [live progress](#live-progress). |
 | GET | `/api/backups/plans/{id}/restore-test` | The plan's latest restore test. |
 | GET | `/api/backups/destinations/{id}/snapshots` | List snapshots (`?tag=`, `?host=`). |
 | GET | `/api/backups/destinations/{id}/snapshots/{snap}/files` | List one directory (`?dir=`, default `/`). |
