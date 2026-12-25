@@ -58,6 +58,10 @@ type DestinationInput struct {
 	// location and keys come from the peer and are ignored here.
 	PeerID        int64 `json:"peer_id"`
 	SharePassword bool  `json:"share_password"`
+	// Prune lets the plans of this destination run "restic forget
+	// --prune". Nil means true on create and "keep" on update. Fleet
+	// repositories are append-only, so it is always false there.
+	Prune *bool `json:"prune,omitempty"`
 }
 
 // Service manages backup destinations: validation, secret sealing and
@@ -162,6 +166,11 @@ func (s *Service) Create(in DestinationInput) (*models.BackupDestination, error)
 		}
 		return nil, fmt.Errorf("backup: create destination: %w", err)
 	}
+	if d.Type == DestinationTypeFleet || (in.Prune != nil && !*in.Prune) {
+		if err := s.setPrune(&d, false); err != nil {
+			return nil, err
+		}
+	}
 	return &d, nil
 }
 
@@ -246,6 +255,18 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 		}
 		return nil, fmt.Errorf("backup: update destination: %w", err)
 	}
+	switch {
+	case d.Type == DestinationTypeFleet:
+		err = s.setPrune(&d, false)
+	case in.Prune != nil:
+		err = s.setPrune(&d, *in.Prune)
+	case stored.Type == DestinationTypeFleet:
+		// The false was forced by the old type.
+		err = s.setPrune(&d, true)
+	}
+	if err != nil {
+		return nil, err
+	}
 	// The stored test result describes the old repository: clear it
 	// whenever type, location, region or credentials changed so a
 	// changed destination never shows "ok". Name-only and identical
@@ -260,6 +281,15 @@ func (s *Service) Update(id int64, in DestinationInput) (*models.BackupDestinati
 		s.withdrawRepoPassword(stored.PeerID)
 	}
 	return s.Get(id)
+}
+
+// setPrune stores the prune flag of a saved destination.
+func (s *Service) setPrune(d *models.BackupDestination, prune bool) error {
+	if err := s.db.SetBackupDestinationPrune(d.ID, prune); err != nil {
+		return fmt.Errorf("backup: set prune: %w", err)
+	}
+	d.Prune = prune
+	return nil
 }
 
 // Get returns the destination with the given ID, or
@@ -412,6 +442,9 @@ func validateDestination(in DestinationInput, hasPassword, hasAccessKey, hasSecr
 	case DestinationTypeFleet:
 		if in.PeerID <= 0 {
 			return fmt.Errorf("%w: a fleet destination needs a peer", ErrInvalidDestination)
+		}
+		if in.Prune != nil && *in.Prune {
+			return fmt.Errorf("%w: prune is not possible on a fleet destination: its repository is append-only and the peer prunes it", ErrInvalidDestination)
 		}
 	default:
 		return fmt.Errorf("%w: type must be %q, %q or %q, got %q", ErrInvalidDestination,

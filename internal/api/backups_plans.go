@@ -65,6 +65,47 @@ func RegisterBackupPlanRoutes(r *mux.Router, db *database.DB, svc *backup.Servic
 	r.HandleFunc("/backups/runs/{id}", h.getRun).Methods("GET")
 	r.HandleFunc("/backups/running", h.listRunning).Methods("GET")
 	r.HandleFunc("/backups/plans/{id}/restore-test", h.getRestoreTest).Methods("GET")
+	r.HandleFunc("/backups/plans/{id}/restore-test", h.startRestoreTest).Methods("POST")
+}
+
+// startRestoreTest runs a plan's restore test now, in the background,
+// whether or not the plan opted in to the monthly one. The outcome is
+// recorded like a scheduled test's and read with getRestoreTest.
+func (h *backupPlanHandlers) startRestoreTest(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		jsonError(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	plan, err := h.db.GetBackupPlan(id)
+	if err != nil {
+		backupPlanJSONError(w, err)
+		return
+	}
+	if plan == nil {
+		jsonError(w, "not found", http.StatusNotFound)
+		return
+	}
+	planName := plan.Name
+	done := func(res *models.BackupRestoreTest, err error) {
+		switch {
+		case err != nil:
+			log.Printf("backup plan %d (%s): manual restore test failed: %v", id, planName, err)
+		case res != nil:
+			log.Printf("backup plan %d (%s): manual restore test: %s, %d files", id, planName, res.Status, res.Files)
+		}
+	}
+	err = h.svc.StartRestoreTest(context.WithoutCancel(r.Context()), id, done)
+	switch {
+	case errors.Is(err, backup.ErrRunAlreadyRunning):
+		jsonError(w, "a restore test or backup run of this plan is already in progress", http.StatusConflict)
+	case errors.Is(err, backup.ErrBackupsDisabled):
+		jsonError(w, err.Error(), http.StatusServiceUnavailable)
+	case err != nil:
+		backupPlanJSONError(w, err)
+	default:
+		jsonResponse(w, map[string]string{"status": "started"}, http.StatusAccepted)
+	}
 }
 
 // getRestoreTest returns the latest restore test of a plan.

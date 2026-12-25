@@ -38,6 +38,7 @@ Jobs run as the same user as the Hermes server, so in principle a job could read
 | `location` | local, s3 | Local: absolute, clean path. S3: must start with `s3:`. Fleet: set by the peer, input ignored. |
 | `peer_id` | fleet only | ID of the paired Fleet peer. |
 | `share_password` | no | Fleet only, default `false`; see below. |
+| `prune` | no | Default `true`; a `PUT` that omits it keeps the current value. `false` makes retention only mark snapshots as forgotten (`restic forget` without `--prune`), for repositories Hermes must not delete from. Always `false` for Fleet destinations, where `true` is rejected (`400`). |
 | `password` | yes | The restic repository password. Sealed at rest. |
 | `access_key`, `secret_key` | s3 only | Both required for S3 destinations; silently dropped for local ones. |
 | `region` | no | Passed to restic as `AWS_DEFAULT_REGION`. Not a secret. |
@@ -202,6 +203,7 @@ All endpoints are under `/api` and require HTTP Basic Auth:
 | GET | `/api/backups/runs/{id}` | One run with the last 64 KiB of its log. |
 | GET | `/api/backups/running` | All running runs with [live progress](#live-progress). |
 | GET | `/api/backups/plans/{id}/restore-test` | The plan's latest restore test. |
+| POST | `/api/backups/plans/{id}/restore-test` | [Run a restore test](#monthly-restore-test) now (`202`, background). |
 | GET | `/api/backups/destinations/{id}/snapshots` | List snapshots (`?tag=`, `?host=`). |
 | GET | `/api/backups/destinations/{id}/snapshots/{snap}/files` | List one directory (`?dir=`, default `/`). |
 | POST | `/api/backups/destinations/{id}/snapshots/{snap}/restore` | [Restore](#restoring) below the restore root. |
@@ -303,6 +305,8 @@ A plan can opt in to a restore test with **Restore test** in the plan form, or `
 The test reads up to 5 files (at most 10 MiB each, 20 MiB in total) from the snapshot of the plan's latest run with status `ok`, checks their sizes and discards the data. Nothing is written to disk and `HERMES_RESTORE_DIR` is not needed. It is a sample, not a full verification of the repository.
 
 The result is `ok`, `failed` or `skipped` (no snapshot, or no file small enough). The plan's **History** page and `GET /api/backups/plans/{id}/restore-test` show the latest one (`404` if the plan was never tested). A test interrupted by cancellation records nothing. While a test reads a repository, the retention step of any plan using the same destination waits for it.
+
+To run a test now, `POST /api/backups/plans/{id}/restore-test`. It works for any plan, also one that did not opt in or is disabled, and records and alerts like a scheduled test. It answers `202` once the test has started; then poll the `GET` of the same path and compare `tested_at`. It answers `409` while a restore test or backup run of the plan is in progress, `404` for an unknown plan and `503` without `HERMES_BACKUP_KEY`. A test that ends before it can read the repository (for example, unreadable secrets) records nothing; see the server log.
 
 ## Receiving backups from peers
 

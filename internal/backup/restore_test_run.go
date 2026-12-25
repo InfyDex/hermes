@@ -42,7 +42,33 @@ func (s *Service) RunRestoreTest(ctx context.Context, planID int64) (*models.Bac
 		return nil, ErrRunAlreadyRunning
 	}
 	defer s.releaseRestoreTest(planID)
+	return s.runRestoreTest(ctx, planID)
+}
 
+// StartRestoreTest is RunRestoreTest in the background; done, when not
+// nil, receives the outcome. Unlike a scheduled test it is refused with
+// ErrRunAlreadyRunning not only while a test of the plan is in flight
+// but also while a backup run of it is. That is checked before
+// StartRestoreTest returns.
+func (s *Service) StartRestoreTest(ctx context.Context, planID int64, done func(*models.BackupRestoreTest, error)) error {
+	if s.sealer == nil {
+		return ErrBackupsDisabled
+	}
+	if !s.acquireManualRestoreTest(planID) {
+		return ErrRunAlreadyRunning
+	}
+	go func() {
+		res, err := s.runRestoreTest(ctx, planID)
+		s.releaseRestoreTest(planID)
+		if done != nil {
+			done(res, err)
+		}
+	}()
+	return nil
+}
+
+// runRestoreTest is RunRestoreTest with the plan marked as under test.
+func (s *Service) runRestoreTest(ctx context.Context, planID int64) (*models.BackupRestoreTest, error) {
 	plan, err := s.db.GetBackupPlan(planID)
 	if err != nil {
 		return nil, fmt.Errorf("backup: get plan: %w", err)
@@ -162,6 +188,19 @@ func (c *byteCounter) Write(p []byte) (int, error) {
 func (s *Service) acquireRestoreTest(planID int64) bool {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
+	return s.markTestingLocked(planID)
+}
+
+// acquireManualRestoreTest is acquireRestoreTest, refused while a
+// backup run of the plan is in flight.
+func (s *Service) acquireManualRestoreTest(planID int64) bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return !s.runLocks[planID] && s.markTestingLocked(planID)
+}
+
+// markTestingLocked is acquireRestoreTest with runMu held.
+func (s *Service) markTestingLocked(planID int64) bool {
 	if s.testing == nil {
 		s.testing = make(map[int64]bool)
 	}
