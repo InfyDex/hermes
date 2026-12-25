@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Repo describes a restic repository. Type is "local", "s3" or "fleet";
@@ -23,6 +25,10 @@ type Repo struct {
 	AccessKey string
 	SecretKey string
 	Region    string
+
+	// onRetry, when set, receives restic's retry messages as they
+	// appear, unredacted.
+	onRetry func(line string)
 }
 
 // TestOutcome classifies the result of a repository test.
@@ -178,9 +184,18 @@ func (r Restic) run(ctx context.Context, repo Repo, args ...string) ([]byte, []b
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	if repo.onRetry != nil {
+		cmd.Stderr = io.MultiWriter(&stderr, newRetryLineWriter(repo.onRetry))
+	}
+	// Do not wait for ever on output pipes a killed restic left behind.
+	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
 	return stdout.Bytes(), stderr.Bytes(), err
 }
+
+// waitDelay is how long restic's output is still read after it exited
+// or was killed.
+const waitDelay = 5 * time.Second
 
 // runErr wraps a failed restic call: the subcommand that failed, its
 // scrubbed stderr (or the exit error when restic said nothing) and, when
@@ -209,8 +224,8 @@ func runErr(ctx context.Context, subcommand string, stderr []byte, err error, re
 func (r Restic) Backup(ctx context.Context, repo Repo, onStatus func(ResticStatus), args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, r.bin(), args...)
 	cmd.Env = append(resticEnv(repo, r.CacheDir), "RESTIC_PROGRESS_FPS=1")
-	stdoutStream := &resticStream{onStatus: onStatus}
-	stderrStream := &resticStream{onStatus: onStatus}
+	stdoutStream := &resticStream{onStatus: onStatus, onRetry: repo.onRetry}
+	stderrStream := &resticStream{onStatus: onStatus, onRetry: repo.onRetry}
 	cmd.Stdout = stdoutStream
 	cmd.Stderr = stderrStream
 	err := cmd.Run()

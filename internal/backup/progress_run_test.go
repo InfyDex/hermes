@@ -30,6 +30,7 @@ func TestRunPlanReportsProgress(t *testing.T) {
 	script := `#!/bin/sh
 d="` + dir + `"
 wait_for() { i=0; while [ ! -f "$d/$1" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; }
+[ "$1" = cat ] && exit 0
 for a in "$@"; do
   if [ "$a" = forget ]; then : > "$d/forgetting"; wait_for release-forget; exit 0; fi
 done

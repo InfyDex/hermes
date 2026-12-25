@@ -271,6 +271,7 @@ func TestFleetRunSkipsRetention(t *testing.T) {
 func TestFleetReadsUseNoLock(t *testing.T) {
 	dir := t.TempDir()
 	restic := backup.Restic{Bin: writeRecordingRestic(t, dir, 0)}
+	writeFile(t, filepath.Join(dir, "record-cat"), "")
 	ctx := context.Background()
 	id := strings.Repeat("a", 8)
 	for _, kind := range []string{"fleet", "local"} {

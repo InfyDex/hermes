@@ -139,6 +139,10 @@ Every plan execution writes a run record (`running` → `ok`, `failed` or `skipp
 
 A run has no time limit: a first backup of a large source may take days. Pre-steps, `restic backup` and retention run until they finish, so a hung pre-step command keeps its plan busy until Hermes restarts. Progress (phase, step, counters) is saved to the run record about every 30 seconds and on each phase change. A run cut off by a restart is marked failed at startup.
 
+The one exception is the check made before anything else: `restic cat --no-lock config` must get an answer from the destination within 2 minutes, otherwise the run fails with `destination unreachable` and no pre-step runs. It limits only that check. A repository that answers with an error (for example, locked or wrong password) is not treated as unreachable; the backup reports it as usual.
+
+While restic retries a failing backend request, its retry messages are written to the run log, at most one every 30 seconds (the rest are counted), with secrets redacted.
+
 ### Live progress
 
 While a run is `running`, `GET /api/backups/runs/{id}` and `GET /api/backups/plans/{id}/runs` include a `progress` object. `GET /api/backups/running` returns all running runs as a list of `run_id`, `plan_id`, `plan_name`, `started_at` and `progress` (`[]` when nothing is running). Finished runs have no `progress`, and it can be briefly absent just after a run starts.

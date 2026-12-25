@@ -40,7 +40,9 @@ const maxResticLine = 1 << 20
 // messages to summary, and everything else to text as readable lines
 // for the run log.
 type resticStream struct {
-	onStatus  func(ResticStatus)
+	onStatus func(ResticStatus)
+	// onRetry, when set, takes the retry messages instead of text.
+	onRetry   func(string)
 	summary   bytes.Buffer
 	text      bytes.Buffer
 	line      []byte
@@ -85,6 +87,10 @@ func (s *resticStream) flush() {
 		if !bytes.Contains(line, []byte(`"message_type":"status"`)) {
 			fmt.Fprintf(&s.text, "%s [line truncated]\n", line)
 		}
+		return
+	}
+	if s.onRetry != nil && line[0] != '{' && isRetryLine(string(line)) {
+		s.onRetry(string(line))
 		return
 	}
 	var msg resticMessage
