@@ -286,6 +286,8 @@ type PreStepExecutor struct {
 	StagingBase string
 	Timeout     time.Duration
 	Runner      PreStepRunner
+	// OnStep, when set, is called before each step runs.
+	OnStep func(models.BackupPreStep)
 }
 
 // Run executes the pre-steps in order and returns the staging
@@ -325,6 +327,9 @@ func (e PreStepExecutor) Run(ctx context.Context, planID int64, steps []models.B
 			return "", err
 		}
 		outFile := filepath.Join(stagingDir, step.OutputFile)
+		if e.OnStep != nil {
+			e.OnStep(step)
+		}
 		if err := e.runStep(ctx, runner, timeout, argv, outFile, i, step.Type); err != nil {
 			_ = Cleanup(stagingDir)
 			return "", err

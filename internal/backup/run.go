@@ -135,10 +135,16 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 		return nil, err
 	}
 	defer logFile.Close()
+	phase := PhaseBackup
+	if len(plan.PreSteps) > 0 {
+		phase = PhasePreSteps
+	}
+	s.progress.Start(run.ID, plan.ID, phase)
+	defer s.progress.Finish(run.ID)
 	logRunLine(logFile, "plan %q started (destination %q, sources %d, pre-steps %d)",
 		plan.Name, destination.Location, len(plan.Sources), len(plan.PreSteps))
 
-	stats, warning, runErr := s.executePlan(ctx, plan, repo, logFile)
+	stats, warning, runErr := s.executePlan(ctx, plan, run.ID, repo, logFile)
 	errMessage := ""
 	if runErr != nil {
 		// The error may quote restic or pre-step output, which can
@@ -158,6 +164,7 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 		// tests. The lock is kept until the run is recorded, so a test
 		// never picks a snapshot retention has just removed.
 		if forgetArgs(plan.Retention, destination.Prune) != nil {
+			s.progress.SetPhase(run.ID, PhaseRetention, "applying retention")
 			lock := s.repoLock(plan.DestinationID)
 			lock.Lock()
 			defer lock.Unlock()
@@ -183,11 +190,15 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 // snapshot was saved but is incomplete. The staging directory is always
 // removed. Failures are returned unwrapped by secrets so the caller can
 // scrub them once, for both the log and the run record.
-func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo Repo, logFile *os.File) (BackupStats, string, error) {
+func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, runID int64, repo Repo, logFile *os.File) (BackupStats, string, error) {
 	if err := ctx.Err(); err != nil {
 		return BackupStats{}, "", err
 	}
-	stagingDir, err := s.preSteps.Run(ctx, plan.ID, plan.PreSteps)
+	preSteps := s.preSteps
+	preSteps.OnStep = func(step models.BackupPreStep) {
+		s.progress.SetPhase(runID, PhasePreSteps, preStepLabel(step))
+	}
+	stagingDir, err := preSteps.Run(ctx, plan.ID, plan.PreSteps)
 	if err != nil {
 		return BackupStats{}, "", err
 	}
@@ -224,7 +235,10 @@ func (s *Service) executePlan(ctx context.Context, plan *models.BackupPlan, repo
 	}
 	logRunLine(logFile, "restic %s", strings.Join(args, " "))
 
-	stdout, stderr, err := s.restic.Backup(ctx, repo, args...)
+	s.progress.SetPhase(runID, PhaseBackup, "backing up files")
+	stdout, stderr, err := s.restic.Backup(ctx, repo, func(status ResticStatus) {
+		s.progress.Update(runID, status)
+	}, args...)
 	writeResticOutput(logFile, stderr, repo)
 	stats, ok := parseResticSummary(stdout)
 	if err != nil {
@@ -409,9 +423,9 @@ func parseResticSummary(stdout []byte) (BackupStats, bool) {
 	return stats, found
 }
 
-// writeResticOutput appends restic's stderr to the run log with the
-// repository secrets scrubbed. restic writes its progress there; the
-// message may quote paths and, in rare failures, backend responses.
+// writeResticOutput appends restic's messages to the run log with the
+// repository secrets scrubbed. They may quote paths and, in rare
+// failures, backend responses.
 func writeResticOutput(logFile *os.File, stderr []byte, repo Repo) {
 	text := strings.TrimSpace(scrubSecrets(string(stderr), repo))
 	if text == "" {

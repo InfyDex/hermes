@@ -90,6 +90,7 @@ type Service struct {
 	preSteps    PreStepExecutor
 	runMu       sync.Mutex
 	runLocks    map[int64]bool
+	progress    *Tracker
 	testing     map[int64]bool          // plans with a restore test in flight
 	repoLocks   map[int64]*sync.RWMutex // by destination, see repoLock
 	// onRestoreTest is the OnRestoreTestFinished hook.
@@ -98,10 +99,15 @@ type Service struct {
 	onRun func(*models.BackupPlan, *models.BackupRun, error)
 }
 
+// Progress returns the live progress of the runs in flight.
+func (s *Service) Progress() *Tracker {
+	return s.progress
+}
+
 // NewService returns a Service. sealer may be nil (backups disabled);
 // restic.Bin defaults to "restic" when empty.
 func NewService(db *database.DB, sealer *Sealer, restic Restic) *Service {
-	return &Service{db: db, sealer: sealer, restic: restic, runLocks: make(map[int64]bool)}
+	return &Service{db: db, sealer: sealer, restic: restic, runLocks: make(map[int64]bool), progress: NewTracker()}
 }
 
 // Enabled reports whether a backup key is configured. When it is

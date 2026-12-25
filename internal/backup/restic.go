@@ -200,13 +200,24 @@ func runErr(ctx context.Context, subcommand string, stderr []byte, err error, re
 }
 
 // Backup runs `restic backup` with the given arguments — which must
-// carry the sources plus any --exclude and --limit flags — and returns
-// its stdout and stderr. Callers pass --json and parse the summary
-// themselves; stderr carries restic's progress and is worth logging
+// carry --json, the sources plus any --exclude and --limit flags.
+// Status messages are passed to onStatus (which may be nil) as they
+// arrive. It returns the summary message lines and, as the second
+// value, everything else restic wrote as readable text, worth logging
 // (scrubbed). Failures are reported with the repository secrets
 // scrubbed, matching Init and Test.
-func (r Restic) Backup(ctx context.Context, repo Repo, args ...string) ([]byte, []byte, error) {
-	stdout, stderr, err := r.run(ctx, repo, args...)
+func (r Restic) Backup(ctx context.Context, repo Repo, onStatus func(ResticStatus), args ...string) ([]byte, []byte, error) {
+	cmd := exec.CommandContext(ctx, r.bin(), args...)
+	cmd.Env = append(resticEnv(repo, r.CacheDir), "RESTIC_PROGRESS_FPS=1")
+	stdoutStream := &resticStream{onStatus: onStatus}
+	stderrStream := &resticStream{onStatus: onStatus}
+	cmd.Stdout = stdoutStream
+	cmd.Stderr = stderrStream
+	err := cmd.Run()
+	stdoutStream.flush()
+	stderrStream.flush()
+	stdout := append(stdoutStream.summary.Bytes(), stderrStream.summary.Bytes()...)
+	stderr := append(stderrStream.text.Bytes(), stdoutStream.text.Bytes()...)
 	if err == nil {
 		return stdout, stderr, nil
 	}
