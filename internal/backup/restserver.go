@@ -27,7 +27,7 @@ import (
 // ReceiveStore is what the receive server reads its desired state from.
 type ReceiveStore interface {
 	GetReceiveSettings() (models.ReceiveSettings, error)
-	ListReceiveRepos() ([]models.ReceiveRepo, error)
+	ListServedReceiveRepos() ([]models.ReceiveRepo, error)
 }
 
 // ReceiveConfig locates the receive server's data and listener.
@@ -177,7 +177,7 @@ func (s *ReceiveServer) sync() error {
 		s.stopAll()
 		return errors.New("receiving is enabled but HERMES_BACKUP_KEY is not set")
 	}
-	repos, err := s.store.ListReceiveRepos()
+	repos, err := s.store.ListServedReceiveRepos()
 	if err != nil {
 		return fmt.Errorf("list receive repositories: %w", err)
 	}

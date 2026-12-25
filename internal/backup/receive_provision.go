@@ -2,7 +2,6 @@ package backup
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -22,10 +21,9 @@ var (
 	ErrReceiveOff = errors.New("receiving backups is turned off")
 	// ErrReceiveUnavailable means receiving is on but not usable.
 	ErrReceiveUnavailable = errors.New("receiving backups is not configured")
-	// ErrPeerSecretChanged means the repository was provisioned to a
-	// different secret than the caller's.
-	ErrPeerSecretChanged = errors.New("the peer secret changed since the repository was provisioned; " +
-		"the receiving node must remove and re-add the peer")
+	// ErrPeerSecretChanged means the caller's pairing has no key a
+	// repository can be bound to.
+	ErrPeerSecretChanged = errors.New("the pairing is not secured; secure it, then save the destination again")
 	// ErrBadRepoPassword rejects an unusable repository password.
 	ErrBadRepoPassword = errors.New("invalid repository password")
 )
@@ -70,7 +68,8 @@ type Provisioner struct {
 // Provision returns the peer's repository, creating it on the first
 // call. A non-nil repoPassword replaces the shared restic password, and
 // an empty one withdraws it; nil leaves it alone. The caller must have
-// authenticated peer by its secret.
+// authenticated peer by its pair key. A repository issued under an
+// earlier pair key keeps its data but gets a new rest-server password.
 func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*ReceiveGrant, error) {
 	settings, err := p.Store.GetReceiveSettings()
 	if err != nil {
@@ -90,13 +89,13 @@ func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*Receiv
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	fingerprint := secretFingerprint(peer.PeerSecret)
+	if peer.PairKey == "" {
+		return nil, ErrPeerSecretChanged
+	}
+	fingerprint := database.ReceiveFingerprint(peer.PairKey)
 	repo, err := p.Store.GetReceiveRepoByPeer(peer.ID)
 	if err != nil {
 		return nil, err
-	}
-	if repo != nil && repo.SecretFingerprint != fingerprint {
-		return nil, ErrPeerSecretChanged
 	}
 	created := repo == nil
 	if created {
@@ -104,12 +103,19 @@ func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*Receiv
 			return nil, err
 		}
 	}
+	rotated := !created && repo.SecretFingerprint != fingerprint
+	if rotated {
+		if repo.SealedRestPassword, err = p.newRestPassword(); err != nil {
+			return nil, err
+		}
+		repo.SecretFingerprint = fingerprint
+	}
 	password, err := p.Sealer.Open(repo.SealedRestPassword)
 	if err != nil {
 		return nil, fmt.Errorf("open rest-server password: %w", err)
 	}
 
-	changed := false
+	changed := rotated
 	if repoPassword != nil {
 		sealed := ""
 		if *repoPassword != "" {
@@ -128,7 +134,7 @@ func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*Receiv
 	if err != nil {
 		return nil, err
 	}
-	if created && p.Sync != nil {
+	if (created || rotated) && p.Sync != nil {
 		// The periodic sync retries and logs failures.
 		_ = p.Sync()
 	}
@@ -139,30 +145,32 @@ func (p *Provisioner) Provision(peer models.Peer, repoPassword *string) (*Receiv
 	}, nil
 }
 
-// secretFingerprint is what ReceiveRepo.SecretFingerprint holds.
-func secretFingerprint(secret string) string {
-	sum := sha256.Sum256([]byte("hermes-receive-peer\x00" + secret))
-	return hex.EncodeToString(sum[:])
-}
-
 // newRepo builds a repository under a random user name, so that a new
 // peer never inherits the data a removed one left on disk.
 func (p *Provisioner) newRepo(peerID int64, fingerprint string) (*models.ReceiveRepo, error) {
-	buf := make([]byte, 8+32)
+	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
 		return nil, err
 	}
-	sealed, err := p.Sealer.Seal(base64.RawURLEncoding.EncodeToString(buf[8:]))
+	sealed, err := p.newRestPassword()
 	if err != nil {
 		return nil, err
 	}
 	return &models.ReceiveRepo{
 		PeerID:             peerID,
-		Username:           "peer-" + hex.EncodeToString(buf[:8]),
+		Username:           "peer-" + hex.EncodeToString(buf),
 		RepoName:           receiveRepoName,
 		SealedRestPassword: sealed,
 		SecretFingerprint:  fingerprint,
 	}, nil
+}
+
+func (p *Provisioner) newRestPassword() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return p.Sealer.Seal(base64.RawURLEncoding.EncodeToString(buf))
 }
 
 var _ ProvisionStore = (*database.DB)(nil)

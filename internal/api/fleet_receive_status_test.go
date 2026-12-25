@@ -102,12 +102,12 @@ func TestReceiveStatusOtherPeer(t *testing.T) {
 			t.Errorf("secret %q: status=%d", secret, rr.Code)
 		}
 	}
-	if err := f.db.UpsertPeer(&models.Peer{NodeID: "alpha", Name: "alpha",
-		Address: "http://alpha.test:4376", PeerSecret: "attacker-secret"}); err != nil {
-		t.Fatal(err)
+	f.secure("beta", "beta-next")
+	if rr, _ := f.status("beta-key"); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("old pair key: status=%d", rr.Code)
 	}
-	if rr, _ := f.status("alpha-key"); rr.Code != http.StatusConflict {
-		t.Fatalf("changed secret: status=%d", rr.Code)
+	if rr, s := f.status("beta-next"); rr.Code != http.StatusOK || !s.Provisioned {
+		t.Fatalf("new pair key: status=%d body=%s", rr.Code, rr.Body.String())
 	}
 }
 

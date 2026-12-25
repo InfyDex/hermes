@@ -70,7 +70,7 @@ func TestProvisionReceiveRepo(t *testing.T) {
 		401: "pair it again",
 		412: "upgrade peer and secure pairing",
 		403: "turned off",
-		409: "secret changed",
+		409: "not secured",
 		503: "not configured",
 		500: "status 500",
 		200: "", // checked below

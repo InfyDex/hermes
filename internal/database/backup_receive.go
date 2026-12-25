@@ -1,7 +1,9 @@
 package database
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -110,6 +112,34 @@ func (db *DB) ListReceiveRepos() ([]models.ReceiveRepo, error) {
 	return out, rows.Err()
 }
 
+// ReceiveFingerprint is what ReceiveRepo.SecretFingerprint holds: it
+// binds the repository password to a pair key.
+func ReceiveFingerprint(pairKey string) string {
+	sum := sha256.Sum256([]byte("hermes-receive-pair\x00" + pairKey))
+	return hex.EncodeToString(sum[:])
+}
+
+// ListServedReceiveRepos returns the repositories whose password was
+// issued under their peer's current pair key. Securing a pair again thus
+// shuts the old password out until the peer is given a new one.
+func (db *DB) ListServedReceiveRepos() ([]models.ReceiveRepo, error) {
+	all, err := db.ListReceiveRepos()
+	if err != nil {
+		return nil, err
+	}
+	var out []models.ReceiveRepo
+	for _, r := range all {
+		peer, err := db.GetPeer(r.PeerID)
+		if err != nil {
+			return nil, err
+		}
+		if peer != nil && peer.PairKey != "" && r.SecretFingerprint == ReceiveFingerprint(peer.PairKey) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 // GetReceiveRepo returns the repository with the id, or nil.
 func (db *DB) GetReceiveRepo(id int64) (*models.ReceiveRepo, error) {
 	return db.getReceiveRepo(`id = ?`, id)
@@ -167,8 +197,8 @@ func (db *DB) CreateReceiveRepo(r *models.ReceiveRepo) error {
 	return err
 }
 
-// UpdateReceiveRepo replaces the quota, passwords and retention of a
-// repository. The peer, user name and repository name are fixed, since
+// UpdateReceiveRepo replaces the quota, passwords, pair-key fingerprint
+// and retention of a repository. The peer, user name and repository name are fixed, since
 // they locate the stored data. An empty SealedRepoPassword withdraws
 // the shared repository password.
 func (db *DB) UpdateReceiveRepo(r *models.ReceiveRepo) error {
@@ -178,11 +208,11 @@ func (db *DB) UpdateReceiveRepo(r *models.ReceiveRepo) error {
 	now := time.Now().UTC()
 	result, err := db.conn.Exec(`
 		UPDATE receive_repos SET quota_bytes=?, sealed_rest_password=?, sealed_repo_password=?,
-			keep_last=?, keep_daily=?, keep_weekly=?, keep_monthly=?, keep_yearly=?, updated_at=?
+			keep_last=?, keep_daily=?, keep_weekly=?, keep_monthly=?, keep_yearly=?, updated_at=?, secret_fingerprint=?
 		WHERE id=? AND peer_id=? AND username=? COLLATE BINARY AND repo_name=?`,
 		r.QuotaBytes, r.SealedRestPassword, r.SealedRepoPassword,
 		r.Retention.KeepLast, r.Retention.KeepDaily, r.Retention.KeepWeekly,
-		r.Retention.KeepMonthly, r.Retention.KeepYearly, now,
+		r.Retention.KeepMonthly, r.Retention.KeepYearly, now, r.SecretFingerprint,
 		r.ID, r.PeerID, r.Username, r.RepoName)
 	if err != nil {
 		return err

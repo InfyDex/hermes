@@ -16,7 +16,7 @@ func TestProvision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := models.Peer{NodeID: "a", Name: "a", Address: "http://a.test", PeerSecret: "s1"}
+	peer := models.Peer{NodeID: "a", Name: "a", Address: "http://a.test", PeerSecret: "s1", PairKey: "k1"}
 	if err := db.UpsertPeer(&peer); err != nil {
 		t.Fatal(err)
 	}
@@ -40,13 +40,13 @@ func TestProvision(t *testing.T) {
 	if err != nil || *again != *first {
 		t.Fatalf("not idempotent: %v", err)
 	}
-	peer.PeerSecret = "s2"
+	peer.PairKey = ""
 	if _, err := p.Provision(peer, nil); !errors.Is(err, backup.ErrPeerSecretChanged) {
-		t.Fatalf("changed secret: %v", err)
+		t.Fatalf("not secured: %v", err)
 	}
 	// A key that cannot open the stored password is an error, not a new
 	// password.
-	peer.PeerSecret = "s1"
+	peer.PairKey = "k1"
 	if p.Sealer, err = backup.NewSealer(strings.Repeat("z", 32)); err != nil {
 		t.Fatal(err)
 	}

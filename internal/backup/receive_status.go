@@ -38,7 +38,7 @@ type ReceiveCheckStatus struct {
 }
 
 // Status describes the peer's repository. The caller must have
-// authenticated peer by its secret.
+// authenticated peer by its pair key.
 func (p *Provisioner) Status(peer models.Peer) (*ReceiveStatus, error) {
 	settings, err := p.Store.GetReceiveSettings()
 	if err != nil {
@@ -57,7 +57,7 @@ func (p *Provisioner) Status(peer models.Peer) (*ReceiveStatus, error) {
 	if repo == nil {
 		return &ReceiveStatus{}, nil
 	}
-	if repo.SecretFingerprint != secretFingerprint(peer.PeerSecret) {
+	if peer.PairKey == "" {
 		return nil, ErrPeerSecretChanged
 	}
 

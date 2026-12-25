@@ -51,6 +51,10 @@ func TestIntegrationFleetDestinationOverQuota(t *testing.T) {
 	if err := receiver.UpsertPeer(peer); err != nil {
 		t.Fatal(err)
 	}
+	if err := receiver.SetPeerPairKey(peer.ID, "k"); err != nil {
+		t.Fatal(err)
+	}
+	peer.PairKey = "k"
 	server := newReceiveServer(t, receiver, backup.ReceiveConfig{Binary: restServer})
 	mustSync(t, server)
 	provisioner := &backup.Provisioner{Store: receiver, Sealer: newTestSealer(t, testKey),

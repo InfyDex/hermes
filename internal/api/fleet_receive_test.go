@@ -225,23 +225,23 @@ func TestReceiveAcceptsPendingPairKey(t *testing.T) {
 	}
 }
 
-// The handshake refuses to replace a peer's secret; should a record
-// change anyway, that must still not yield the peer's repository.
-func TestReceiveProvisionRefusesTakenOverPeer(t *testing.T) {
+// Securing the pair again keeps the repository and replaces its
+// password; the old pair key no longer identifies the peer.
+func TestReceiveProvisionRotatesOnNewPairKey(t *testing.T) {
 	f := newReceiveFixture(t)
-	victim := f.grant("alpha-key", `{"repo_password":"victim-repo-password"}`)
-	before := f.repos()[0].SealedRepoPassword
+	old := f.grant("alpha-key", `{"repo_password":"repo-password"}`)
+	shared := f.repos()[0].SealedRepoPassword
 
-	if err := f.db.UpsertPeer(&models.Peer{NodeID: "alpha", Name: "alpha",
-		Address: "http://alpha.test:4376", PeerSecret: "attacker-secret"}); err != nil {
-		t.Fatal(err)
+	f.secure("alpha", "alpha-next")
+	if rr := f.post("alpha-key", `{"repo_password":"attacker"}`); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("old key: status=%d", rr.Code)
 	}
-	rr := f.post("alpha-key", `{"repo_password":"attacker"}`)
-	if rr.Code != http.StatusConflict || strings.Contains(rr.Body.String(), victim.Password) {
-		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	got := f.grant("alpha-next", `{}`)
+	if got.URL != old.URL || got.Username != old.Username || got.Password == old.Password {
+		t.Fatal("want the same repository with a new password")
 	}
-	if f.repos()[0].SealedRepoPassword != before {
-		t.Fatal("repository password was overwritten")
+	if repos := f.repos(); len(repos) != 1 || repos[0].SealedRepoPassword != shared {
+		t.Fatal("repository record was not kept")
 	}
 }
 

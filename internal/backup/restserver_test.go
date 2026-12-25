@@ -125,11 +125,15 @@ func addReceiveRepo(t *testing.T, db *database.DB, user, password string, quota 
 	if err := db.UpsertPeer(peer); err != nil {
 		t.Fatalf("UpsertPeer: %v", err)
 	}
+	if err := db.SetPeerPairKey(peer.ID, "key-"+user); err != nil {
+		t.Fatal(err)
+	}
 	sealed, err := newTestSealer(t, testKey).Seal(password)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &models.ReceiveRepo{PeerID: peer.ID, Username: user, RepoName: "main", QuotaBytes: quota, SealedRestPassword: sealed}
+	r := &models.ReceiveRepo{PeerID: peer.ID, Username: user, RepoName: "main", QuotaBytes: quota, SealedRestPassword: sealed,
+		SecretFingerprint: database.ReceiveFingerprint("key-" + user)}
 	if err := db.CreateReceiveRepo(r); err != nil {
 		t.Fatalf("CreateReceiveRepo: %v", err)
 	}
@@ -488,4 +492,81 @@ func selfSigned(t *testing.T) (certFile, keyFile string, pool *x509.CertPool) {
 	pool = x509.NewCertPool()
 	pool.AppendCertsFromPEM(certPEM)
 	return certFile, keyFile, pool
+}
+
+func TestSecuringRotatesReceiveCredential(t *testing.T) {
+	captureLog(t)
+	bin, _ := fakeRestServer(t)
+	db := testutil.TestDB(t)
+	if err := db.SetReceiveEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	peer := &models.Peer{NodeID: "a", Name: "a", Address: "http://a.test", PeerSecret: "s"}
+	if err := db.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	secure := func(key string) {
+		t.Helper()
+		if err := db.SetPeerPairKey(peer.ID, key); err != nil {
+			t.Fatal(err)
+		}
+		peer.PairKey = key
+	}
+	s := newReceiveServer(t, db, backup.ReceiveConfig{Binary: bin})
+	p := &backup.Provisioner{Store: db, Sealer: newTestSealer(t, testKey), BaseURL: "http://r.test", Sync: s.Sync}
+	provision := func() backup.ReceiveGrant {
+		t.Helper()
+		g, err := p.Provision(*peer, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *g
+	}
+	try := func(g backup.ReceiveGrant) int {
+		t.Helper()
+		code, _ := restDo(t, http.DefaultClient, "GET",
+			"http://"+s.Addr().String()+"/"+g.Username+"/main/config", g.Username, g.Password)
+		return code
+	}
+
+	secure("key-one")
+	old := provision()
+	if code := try(old); code != 200 {
+		t.Fatalf("first credential = %d", code)
+	}
+	repo, err := db.GetReceiveRepoByPeer(peer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(s.RepoDir(repo), "config")
+	if err := os.MkdirAll(filepath.Dir(data), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(data, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Securing alone shuts the old password out at the next sync.
+	secure("key-two")
+	mustSync(t, s)
+	if code := try(old); code != 401 {
+		t.Fatalf("old credential after securing = %d", code)
+	}
+
+	fresh := provision()
+	if fresh.Username != old.Username || fresh.URL != old.URL || fresh.Password == old.Password {
+		t.Fatal("want the same repository with a new password")
+	}
+	if code := try(fresh); code != 200 {
+		t.Fatalf("new credential = %d", code)
+	}
+	if code := try(old); code != 401 {
+		t.Fatalf("old credential = %d", code)
+	}
+	if again := provision(); again != fresh {
+		t.Fatal("rotated again without a new pair key")
+	}
+	if got, err := os.ReadFile(data); err != nil || string(got) != "kept" {
+		t.Fatalf("repository data = %q, %v", got, err)
+	}
 }

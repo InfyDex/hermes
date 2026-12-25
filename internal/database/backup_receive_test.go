@@ -214,3 +214,35 @@ func TestReceiveRepoFollowsPeer(t *testing.T) {
 		t.Fatalf("after merge: %+v, %v (survivor %d)", list, err, survivor)
 	}
 }
+
+func TestListServedReceiveRepos(t *testing.T) {
+	db := testutil.TestDB(t)
+	peer := addPeer(t, db, "n1", "http://a")
+	r := testReceiveRepo(peer, "alpha")
+	if err := db.CreateReceiveRepo(r); err != nil {
+		t.Fatal(err)
+	}
+	served := func(want int) {
+		t.Helper()
+		if list, err := db.ListServedReceiveRepos(); err != nil || len(list) != want {
+			t.Fatalf("served = %+v, %v; want %d", list, err, want)
+		}
+	}
+	served(0) // not secured
+	if err := db.SetPeerPairKey(peer, "key-one"); err != nil {
+		t.Fatal(err)
+	}
+	served(0) // password issued before securing
+	r.SecretFingerprint = database.ReceiveFingerprint("key-one")
+	if err := db.UpdateReceiveRepo(r); err != nil {
+		t.Fatal(err)
+	}
+	served(1)
+	if err := db.SetPeerPairKey(peer, "key-two"); err != nil {
+		t.Fatal(err)
+	}
+	served(0)
+	if list, err := db.ListReceiveRepos(); err != nil || len(list) != 1 {
+		t.Fatalf("record dropped: %+v, %v", list, err)
+	}
+}
