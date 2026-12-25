@@ -122,3 +122,7 @@ func (r *ReceiveRepo) Validate() error {
 	}
 	return nil
 }
+
+// ReceiverQuotaExceeded starts the error of a backup run that a Fleet
+// receiver refused because the peer's quota is full.
+const ReceiverQuotaExceeded = "receiver quota exceeded"

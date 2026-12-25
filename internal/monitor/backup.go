@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
@@ -21,6 +22,9 @@ func BackupRunResult(plan *models.BackupPlan, run *models.BackupRun, runErr erro
 		r.Level, r.Message = Crit, "The backup could not be started. See the server log."
 	case run == nil:
 		r.Level, r.Message = OK, "The backup succeeded."
+	case strings.HasPrefix(run.Error, models.ReceiverQuotaExceeded):
+		// Hermes wrote this text itself, so it is safe to send.
+		r.Level, r.Message = Crit, fmt.Sprintf("Run %d failed: %s. See the run log.", run.ID, run.Error)
 	case run.Status == models.BackupRunStatusFailed || runErr != nil:
 		r.Level, r.Message = Crit, fmt.Sprintf("Run %d failed. See the run log.", run.ID)
 	case run.Warning != "":

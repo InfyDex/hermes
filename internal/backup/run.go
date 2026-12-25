@@ -152,6 +152,7 @@ func (s *Service) runPlan(ctx context.Context, plan *models.BackupPlan) (*models
 	defer retries.flush()
 	stats, warning, runErr := s.executePlan(ctx, plan, run.ID, repo, logFile)
 	retries.flush()
+	runErr = s.explainQuota(ctx, destination, runErr)
 	errMessage := ""
 	if runErr != nil {
 		// The error may quote restic or pre-step output, which can
