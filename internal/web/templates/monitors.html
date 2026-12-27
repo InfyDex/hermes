@@ -96,6 +96,7 @@
         <div class="form-group">
             <label>Warn when full within days</label>
             <input type="text" name="warn_days" value="{{ .WarnDays }}" inputmode="numeric">
+            <p style="color:#8b949e;font-size:12px">Nothing is reported until there are 7 days of history.</p>
         </div>
         {{ end }}
         {{ if eq .Check "mdstat" }}

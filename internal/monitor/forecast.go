@@ -6,19 +6,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
+	"github.com/hermes-scheduler/hermes/internal/backup"
 	"github.com/hermes-scheduler/hermes/internal/models"
 )
 
 // Forecast defaults.
 const (
 	DefaultForecastWarnDays = 30
-	DefaultForecastWindow   = 30 * 24 * time.Hour
-	// A trend needs this many points spread over at least this long.
-	forecastMinPoints = 3
-	forecastMinSpan   = 24 * time.Hour
+	DefaultForecastWindow   = 14 * 24 * time.Hour
+	// Nothing is forecast from a shorter history.
+	forecastMinSpan = 7 * 24 * time.Hour
+	// The median of fewer daily changes would follow a single burst.
+	forecastMinDeltas = 3
+	// Samples this far apart count as different days; less than 24h so
+	// that a scheduled run that starts a little early still counts.
+	forecastDayGap = 23 * time.Hour
 )
 
 // ForecastStore is the data DiskForecast reads and writes.
@@ -32,10 +38,12 @@ type ForecastStore interface {
 }
 
 // DiskForecast estimates when the filesystems holding Paths are full.
-// Each run stores a usage sample per path, and the growth is the trend
-// of the samples within Window. Until there are enough samples, the
+// Each run stores a usage sample per path, and the growth is the median
+// daily change of the samples within Window, so that one-off bursts such
+// as an image build do not count. Until the samples span a week, the
 // bytes added by backups into local destinations on the same filesystem
-// are used instead. Without either, nothing is reported.
+// are used instead, in the same way. Without a week of either, nothing
+// is reported.
 type DiskForecast struct {
 	Store    ForecastStore
 	Paths    []string      // absolute
@@ -78,7 +86,7 @@ func (c DiskForecast) Run(context.Context) ([]Result, error) {
 			errs = append(errs, fmt.Errorf("monitor: add disk sample: %w", err))
 			continue
 		}
-		perDay, ok, err := c.growth(p, since, now)
+		t, ok, err := c.growth(p, since, now)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -87,13 +95,15 @@ func (c DiskForecast) Run(context.Context) ([]Result, error) {
 			continue
 		}
 		r := Result{Key: "forecast:" + p, Name: "Disk growth " + p, Level: OK, Message: "The disk usage is not growing."}
-		if perDay > 0 {
-			days := float64(usage.Avail) / perDay
+		if t.perDay > 0 {
+			days := float64(usage.Avail) / t.perDay
+			history := fmt.Sprintf("It grows about %s per day, based on %d days of history.",
+				backup.FormatBytes(int64(t.perDay)), t.days)
 			if days < float64(warnDays) {
 				r.Level = Warn
-				r.Message = fmt.Sprintf("The disk is estimated to be full in %.0f days (warning below %d).", days, warnDays)
+				r.Message = fmt.Sprintf("The disk is estimated to be full in %.0f days (warning below %d). %s", days, warnDays, history)
 			} else {
-				r.Message = fmt.Sprintf("The disk is not expected to be full within %d days.", warnDays)
+				r.Message = fmt.Sprintf("The disk is not expected to be full within %d days. %s", warnDays, history)
 			}
 		}
 		results = append(results, r)
@@ -101,51 +111,77 @@ func (c DiskForecast) Run(context.Context) ([]Result, error) {
 	return results, errors.Join(errs...)
 }
 
-// growth returns the bytes per day by which the filesystem of path
-// grows, and false if there is not enough data to tell.
-func (c DiskForecast) growth(path string, since, now time.Time) (float64, bool, error) {
+// trend is the growth of a filesystem and the history it is based on.
+type trend struct {
+	perDay float64 // bytes
+	days   int
+}
+
+// growth returns the trend of the filesystem of path, and false if there
+// is not enough data to tell.
+func (c DiskForecast) growth(path string, since, now time.Time) (trend, bool, error) {
 	samples, err := c.Store.ListDiskSamples(path, since)
 	if err != nil {
-		return 0, false, fmt.Errorf("monitor: list disk samples: %w", err)
+		return trend{}, false, fmt.Errorf("monitor: list disk samples: %w", err)
 	}
-	if len(samples) >= forecastMinPoints && samples[len(samples)-1].TakenAt.Sub(samples[0].TakenAt) >= forecastMinSpan {
-		return slopePerDay(samples), true, nil
+	if t, ok := sampleTrend(samples); ok {
+		return t, true, nil
 	}
 	return c.backupGrowth(path, since, now)
 }
 
-// slopePerDay is the least squares slope of the used bytes over time.
-// The samples must not all be taken at the same moment.
-func slopePerDay(samples []models.DiskSample) float64 {
-	n := float64(len(samples))
-	var sumX, sumY, sumXY, sumXX float64
-	for _, s := range samples {
-		x := s.TakenAt.Sub(samples[0].TakenAt).Hours() / 24
-		y := float64(s.Used) - float64(samples[0].Used)
-		sumX, sumY, sumXY, sumXX = sumX+x, sumY+y, sumXY+x*y, sumXX+x*x
+// sampleTrend is the median change per day between daily samples. The
+// samples are ordered oldest first.
+func sampleTrend(samples []models.DiskSample) (trend, bool) {
+	if len(samples) == 0 {
+		return trend{}, false
 	}
-	return (n*sumXY - sumX*sumY) / (n*sumXX - sumX*sumX)
+	last := samples[len(samples)-1]
+	span := last.TakenAt.Sub(samples[0].TakenAt)
+	if span < forecastMinSpan {
+		return trend{}, false
+	}
+	var deltas []float64
+	next := last
+	for i := len(samples) - 2; i >= 0; i-- {
+		gap := next.TakenAt.Sub(samples[i].TakenAt)
+		if gap < forecastDayGap {
+			continue
+		}
+		deltas = append(deltas, (float64(next.Used)-float64(samples[i].Used))/(gap.Hours()/24))
+		next = samples[i]
+	}
+	if len(deltas) < forecastMinDeltas {
+		return trend{}, false
+	}
+	return trend{perDay: median(deltas), days: int(span / (24 * time.Hour))}, true
 }
 
-// backupGrowth averages, per day since the first of them, the bytes
-// added by the recent successful runs into local destinations on the
+// median sorts values, which must not be empty.
+func median(values []float64) float64 {
+	slices.Sort(values)
+	n := len(values)
+	return (values[(n-1)/2] + values[n/2]) / 2
+}
+
+// backupGrowth is the median of the bytes added per day, days without a
+// run included, by the successful runs into local destinations on the
 // filesystem of path.
-func (c DiskForecast) backupGrowth(path string, since, now time.Time) (float64, bool, error) {
+func (c DiskForecast) backupGrowth(path string, since, now time.Time) (trend, bool, error) {
 	device, ok := deviceOf(path)
 	if !ok {
-		return 0, false, nil
+		return trend{}, false, nil
 	}
 	plans, err := c.Store.ListBackupPlans()
 	if err != nil {
-		return 0, false, fmt.Errorf("monitor: list backup plans: %w", err)
+		return trend{}, false, fmt.Errorf("monitor: list backup plans: %w", err)
 	}
-	var count int
-	var added float64
-	first := now
+	added := map[int]int64{} // by age in days
+	var span time.Duration
 	for _, p := range plans {
 		dest, err := c.Store.GetBackupDestination(p.DestinationID)
 		if err != nil {
-			return 0, false, fmt.Errorf("monitor: get backup destination: %w", err)
+			return trend{}, false, fmt.Errorf("monitor: get backup destination: %w", err)
 		}
 		if dest == nil || dest.Type != "local" {
 			continue
@@ -155,24 +191,27 @@ func (c DiskForecast) backupGrowth(path string, since, now time.Time) (float64, 
 		}
 		runs, err := c.Store.ListBackupRuns(p.ID, 0)
 		if err != nil {
-			return 0, false, fmt.Errorf("monitor: list backup runs: %w", err)
+			return trend{}, false, fmt.Errorf("monitor: list backup runs: %w", err)
 		}
 		for _, run := range runs {
 			if run.Status != models.BackupRunStatusOK || run.StartedAt.Before(since) {
 				continue
 			}
-			count++
-			added += float64(run.BytesAdded)
-			if run.StartedAt.Before(first) {
-				first = run.StartedAt
-			}
+			age := now.Sub(run.StartedAt)
+			added[int(age/(24*time.Hour))] += run.BytesAdded
+			span = max(span, age)
 		}
 	}
-	span := now.Sub(first)
-	if count < forecastMinPoints || span < forecastMinSpan {
-		return 0, false, nil
+	if span < forecastMinSpan {
+		return trend{}, false, nil
 	}
-	return added / (span.Hours() / 24), true, nil
+	// The oldest, partial day is left out: it usually holds the initial
+	// full backup.
+	daily := make([]float64, int(span/(24*time.Hour)))
+	for i := range daily {
+		daily[i] = float64(added[i])
+	}
+	return trend{perDay: median(daily), days: len(daily)}, true, nil
 }
 
 func deviceOf(path string) (uint64, bool) {
