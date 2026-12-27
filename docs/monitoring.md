@@ -86,13 +86,22 @@ The warning threshold must be below the critical one.
 ## Disk growth forecast
 
 Warns when a filesystem is estimated to be full soon. Each run stores a usage
-sample per path, and the estimate is the trend of the samples from the last 30
-days. It needs at least three samples spanning 24 hours.
+sample per path. Nothing is forecast until the samples span at least **7 days**;
+the last 14 days are kept and used.
 
-Until then, Hermes uses the data added by successful backup runs into
-[local destinations](backups.md) on the same filesystem, again needing at least
-three runs, the first at least 24 hours old. Without enough of either, nothing
-is reported.
+The growth per day is the **median** change between samples about a day apart, so
+a one-off burst, such as an image build or pull, does not raise an alert. The
+other side of this is that growth on fewer than half of the days, such as a
+weekly job, is not forecast; the [disk usage](#disk-usage) thresholds still
+catch a filling disk. The alert states the growth per day and the number of days
+of history behind it.
+
+While the samples span less than a week, Hermes uses the data added by
+successful backup runs into [local destinations](backups.md) on the same
+filesystem, if those runs go back at least 7 days: again the median per day,
+leaving out the oldest day, which usually holds the initial full backup. Without
+enough of either, nothing is reported and the Monitors page shows "Nothing to
+report".
 
 | Setting | Default |
 |---------|---------|
